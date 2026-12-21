@@ -41,23 +41,6 @@ data/
 
 `matBert/matbert-base-cased` 与 `matBert/matbert-base-uncased` 中的 `pytorch_model.bin`（各约 418 MB）因超出 GitHub 文件大小限制未纳入版本控制。克隆后请从官方渠道下载对应权重并放到各自目录，目录中的 `config.json` 与 `vocab.txt` 已保留。
 
-若配置中 `model.load_pretrained: false`，训练时不会读取预训练权重，仅使用本地分词器与配置。
-
-## 快速开始
-
-```bash
-# 从头训练主模型
-python scripts/train.py --config configs/em_fusion.yaml
-
-# 文本-几何对齐训练
-python scripts/train_align.py --config configs/align_geo_text.yaml
-
-# 冻结几何主干，在子集上微调
-python scripts/finetune.py --config configs/finetune_metal_lowidx_v2.yaml
-
-# 推理
-python scripts/inference.py --config configs/em_fusion.yaml
-```
 
 建议通过 `CUDA_VISIBLE_DEVICES` 指定 GPU；更多实验设置见 `configs/` 与各脚本顶部说明。
 
