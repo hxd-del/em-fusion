@@ -16,34 +16,3 @@ em-fusion/
 ├── fairchem_core-1.10.0/   # 依赖的 FairChem Core 1.10.0 源码（EquiformerV2 实现）
 └── matBert/                # MatBERT 分词器与配置（权重需自行下载，见下）
 ```
-
-## 环境依赖
-
-- Python 3.10+，PyTorch（CUDA）
-- `fairchem-core`（本仓库自带 `fairchem_core-1.10.0` 源码）
-- `transformers`、`pandas`、`pyarrow`、`lmdb`、`numpy`、`pyyaml`、`tqdm` 等
-
-## 数据准备
-
-训练/评测数据不随仓库分发，默认按以下布局放置（路径可在 `configs/*.yaml` 中修改）：
-
-```
-data/
-├── 100k/train/data.lmdb          # OC20 训练集几何
-├── train_100k_init.parquet       # 无泄漏文本描述（scripts/rebuild_text.py 生成）
-├── val_id/data.lmdb              # IS2RE 四个标准验证集
-├── val_ood_ads/data.lmdb
-├── val_ood_cat/data.lmdb
-└── val_ood_both/data.lmdb
-```
-
-## 模型权重
-
-`matBert/matbert-base-cased` 与 `matBert/matbert-base-uncased` 中的 `pytorch_model.bin`（各约 418 MB）因超出 GitHub 文件大小限制未纳入版本控制。克隆后请从官方渠道下载对应权重并放到各自目录，目录中的 `config.json` 与 `vocab.txt` 已保留。
-
-
-建议通过 `CUDA_VISIBLE_DEVICES` 指定 GPU；更多实验设置见 `configs/` 与各脚本顶部说明。
-
-## 引用
-
-如使用本项目，请同时引用 FairChem / EquiformerV2 与 MatBERT 相关工作。
