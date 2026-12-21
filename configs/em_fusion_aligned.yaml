@@ -1,14 +1,3 @@
-# 把对齐好的共享投影接进能量训练。
-# 图级查询来自冻结的预训练 Equiformer + MatBERT + projectors.pt。
-# 能量主干也加载同一套预训练权重，Equiformer 冻结；融合层和文本残差照常训练。
-# 不要用 configs/em_fusion.yaml：那里 load_pretrained=false，图级空间对不上。
-#
-# 对齐时保留了吸附质名，这里同样不换成 [UNK]。
-# 显存里有两份编码器（能量一份、对齐一份）。
-# 3 号卡约剩 66GB，每卡 16 容易顶满；每卡 8 可以放下。
-# 有效 batch = 8 × 2 × 4 = 64。
-#
-# CUDA_VISIBLE_DEVICES=4,5 python scripts/train.py --config configs/em_fusion_aligned.yaml
 
 seed: 42
 run_name: "em_fusion_aligned"

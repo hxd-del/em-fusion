@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -20,9 +14,6 @@ def gaussian(x: torch.Tensor, mean, std) -> torch.Tensor:
 
 
 class PolynomialEnvelope(torch.nn.Module):
-    """
-    Polynomial envelope function that ensures a smooth cutoff.
-    """
 
     def __init__(self, exponent: int = 5) -> None:
         super().__init__()
@@ -62,16 +53,6 @@ class GaussianSmearing(torch.nn.Module):
 
 
 class SphericalBesselBasis(torch.nn.Module):
-    """
-    1D spherical Bessel basis
-
-    Parameters
-    ----------
-    num_radial: int
-        Controls maximum frequency.
-    cutoff: float
-        Cutoff distance in Angstrom.
-    """
 
     def __init__(
         self,
@@ -80,9 +61,7 @@ class SphericalBesselBasis(torch.nn.Module):
     ) -> None:
         super().__init__()
         self.norm_const = math.sqrt(2 / (cutoff**3))
-        # cutoff ** 3 to counteract dividing by d_scaled = d / cutoff
 
-        # Initialize frequencies at canonical positions
         self.frequencies = torch.nn.Parameter(
             data=torch.tensor(np.pi * np.arange(1, num_radial + 1, dtype=np.float32)),
             requires_grad=True,
@@ -93,7 +72,7 @@ class SphericalBesselBasis(torch.nn.Module):
             self.norm_const
             / d_scaled[:, None]
             * torch.sin(self.frequencies * d_scaled[:, None])
-        )  # (num_edges, num_radial)
+        )
 
 
 class EnvelopedBesselBasis(torch.nn.Module):
@@ -114,9 +93,6 @@ class EnvelopedBesselBasis(torch.nn.Module):
 
 
 class RadialMLP(nn.Module):
-    """
-    Contruct a radial function (linear layers + layer normalization + SiLU) given a list of channels
-    """
 
     def __init__(self, channels_list) -> None:
         super().__init__()

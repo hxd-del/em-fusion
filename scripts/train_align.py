@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""冻结 Equiformer 与 MatBERT，把同一样本的几何向量和文本向量拉到共享空间。
-
-python scripts/train_align.py --config configs/align_geo_text.yaml
-"""
 
 from __future__ import annotations
 
@@ -48,7 +44,6 @@ def word_jaccard(left: str, right: str) -> float:
 
 
 class SystemBatchSampler:
-    """每个 batch 里同一吸附质+体相最多 max_per_system 条。"""
 
     def __init__(self, keys: list[str], batch_size: int, max_per_system: int, seed: int):
         self.keys = keys
@@ -181,7 +176,6 @@ def encode_dataset(
     micro_batch: int,
     desc: str,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """按样本顺序把冻结编码器的输出落到 CPU。几何 (N, 4, G)，文本 (N, 768)。"""
     indices = list(range(len(dataset)))
     chunks = [indices[start : start + micro_batch] for start in range(0, len(indices), micro_batch)]
     groups_out = []

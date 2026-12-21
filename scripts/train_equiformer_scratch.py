@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""随机初始化的完整 EquiformerV2，用初始结构预测 y_relaxed。
-
-不读取任何 checkpoint 权重。能量由 backbone + EqV2ScalarHead 给出。
-
-    CUDA_VISIBLE_DEVICES=3,4 python scripts/train_equiformer_scratch.py \\
-        --config configs/equiformer_scratch_is2re.yaml
-"""
 
 from __future__ import annotations
 
@@ -47,7 +40,6 @@ class MinEpochEarlyStopping(EarlyStopping):
 
 
 class EquiformerEnergyModel(nn.Module):
-    """backbone + 标量能量头。输出对图求和方法的能量，单位 eV。"""
 
     def __init__(self, model_cfg: dict):
         super().__init__()

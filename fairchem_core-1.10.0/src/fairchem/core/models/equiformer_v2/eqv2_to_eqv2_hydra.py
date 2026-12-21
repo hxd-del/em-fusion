@@ -53,11 +53,9 @@ def convert_checkpoint_and_config_to_hydra(
         new_model_config["backbone"].pop("name")
         new_model_config["backbone"]["model"] = "equiformer_v2_backbone"
 
-        # create a new checkpoint config
         new_checkpoint_config = deepcopy(checkpoint_config)
         new_checkpoint_config["model"] = new_model_config
 
-        # create a new YAML config
         new_yaml_config = deepcopy(yaml_config)
         new_yaml_config["model"] = new_model_config
 
@@ -74,7 +72,6 @@ def convert_checkpoint_and_config_to_hydra(
 
         return new_yaml_config, new_checkpoint_config
 
-    # load existing from disk
     with open(yaml_fn) as yaml_f:
         yaml_config = yaml.safe_load(yaml_f)
     checkpoint = torch.load(checkpoint_fn, map_location="cpu")
@@ -90,7 +87,6 @@ def convert_checkpoint_and_config_to_hydra(
     for key in ["ema", "optimizer", "scheduler"]:
         new_checkpoint.pop(key, None)
 
-    # write output
     torch.save(new_checkpoint, new_checkpoint_fn)
     with open(str(new_yaml_fn), "w") as yaml_file:
         yaml.dump(new_yaml_config, yaml_file)

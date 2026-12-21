@@ -1,12 +1,3 @@
-# 只用 EquiformerV2 几何分支预测能量。
-# 权重只来自 checkpoints/eq2_31M_ec4_allmd.pt 的 backbone + energy_block。
-# 不加载微调 checkpoint，也不加 PredHead / 仿射标定 / 文本分支。
-# 预测值是 energy_block 反归一化后的 E_eq（S2EF 初始结构能量）。
-#
-# 验证集 LMDB 含 y_relaxed 与 y_init，脚本同时记录两套 MAE / R^2。
-# 四个测试集 LMDB 只有几何、没有能量标签，对应指标留空。
-#
-# CUDA_VISIBLE_DEVICES=2 python scripts/infer_equiformer_energy.py --config configs/equiformer_energy_infer.yaml
 
 eq_checkpoint: checkpoints/eq2_31M_ec4_allmd.pt
 batch_size: 16

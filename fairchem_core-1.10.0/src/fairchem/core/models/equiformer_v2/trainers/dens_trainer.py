@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -44,14 +38,6 @@ class DenoisingPosParams:
 
 
 def add_gaussian_noise_to_position(batch, std, corrupt_ratio=None, all_atoms=False):
-    """
-    1.  Update `pos` in `batch`.
-    2.  Add `noise_vec` to `batch`, which will serve as the target for denoising positions.
-    3.  Add `denoising_pos_forward` to switch to denoising mode during training.
-    4.  Add `noise_mask` for partially corrupted structures when `corrupt_ratio` is not None.
-    5.  If `all_atoms` == True, we add noise to all atoms including fixed ones.
-    6.  Check whether `batch` has `md`. We do not add noise to structures from MD split.
-    """
     noise_vec = torch.zeros_like(batch.pos)
     noise_vec = noise_vec.normal_(mean=0.0, std=std)
 
@@ -65,7 +51,6 @@ def add_gaussian_noise_to_position(batch, std, corrupt_ratio=None, all_atoms=Fal
         noise_vec[(~noise_mask)] *= 0
         batch.noise_mask = noise_mask
 
-    # Not add noise to structures from MD split
     if hasattr(batch, "md"):
         batch_index = batch.batch
         md_index = batch.md.bool()
@@ -94,21 +79,12 @@ def add_gaussian_noise_to_position(batch, std, corrupt_ratio=None, all_atoms=Fal
 def add_gaussian_noise_schedule_to_position(
     batch, std_low, std_high, num_steps, corrupt_ratio=None, all_atoms=False
 ):
-    """
-    1.  Similar to above, update positions in batch with gaussian noise, but
-        additionally, also save the sigmas the noise vectors are sampled from.
-    2.  Add `noise_mask` for partially corrupted structures when `corrupt_ratio`
-        is not None.
-    3.  If `all_atoms` == True, we add noise to all atoms including fixed ones.
-    4.  Check whether `batch` has `md`. We do not add noise to structures from MD split.
-    """
     sigmas = torch.tensor(
         np.exp(np.linspace(np.log(std_low), np.log(std_high), num_steps)),
         dtype=torch.float32,
     )
-    # select a sigma for each structure, and project it all atoms in the structure.
     ts = torch.randint(0, num_steps, size=(batch.natoms.size(0),))
-    batch.sigmas = sigmas[ts][batch.batch][:, None]  # (natoms, 1)
+    batch.sigmas = sigmas[ts][batch.batch][:, None]
     noise_vec = torch.zeros_like(batch.pos)
     noise_vec = noise_vec.normal_() * batch.sigmas
 
@@ -119,16 +95,13 @@ def add_gaussian_noise_schedule_to_position(
             device=batch.pos.device,
         )
         noise_mask = noise_mask < corrupt_ratio
-        # noise_vec[(~noise_mask)] *= 0
         batch.noise_mask = noise_mask
 
-    # Not add noise to structures from MD split
     if hasattr(batch, "md"):
         batch_index = batch.batch
         md_index = batch.md.bool()
         md_index = md_index[batch_index]
         noise_mask = ~md_index
-        # noise_vec[(~noise_mask)] *= 0
         if hasattr(batch, "noise_mask"):
             batch.noise_mask = batch.noise_mask * noise_mask
         else:
@@ -137,7 +110,6 @@ def add_gaussian_noise_schedule_to_position(
     if hasattr(batch, "noise_mask"):
         noise_vec[(~batch.noise_mask)] *= 0
 
-    # only add noise to free atoms
     pos = batch.pos
     new_pos = pos + noise_vec
     if all_atoms:
@@ -160,10 +132,6 @@ def denoising_pos_eval(
     prev_metrics: dict[str, torch.Tensor] | None = None,
     denoising_pos_forward: bool = False,
 ):
-    """
-    1.  Overwrite the original Evaluator.eval() here: https://github.com/Open-Catalyst-Project/ocp/blob/5a7738f9aa80b1a9a7e0ca15e33938b4d2557edd/ocpmodels/modules/evaluator.py#L69-L81
-    2.  This is to make sure we separate forces MAE and denoising positions MAE.
-    """
 
     if not denoising_pos_forward:
         return evaluator.eval(prediction, target, prev_metrics)
@@ -174,11 +142,9 @@ def denoising_pos_eval(
         metrics = evaluator.update(f"denoising_{target_name}_mae", res, metrics)
 
     if target.get("noise_mask") is None:
-        # Only update`denoising_pos_mae` during denoising positions if not using partially corrupted structures
         res = mae(prediction, target, "forces")
         metrics = evaluator.update("denoising_pos_mae", res, metrics)
-    else:  # Update `denoising_pos_mae` and `denoising_force_mae` if using partially corrupted structures
-        # separate S2EF and denoising positions results based on `noise_mask`
+    else:
         target_tensor = target["forces"]
         prediction_tensor = prediction["forces"]
         noise_mask = target["noise_mask"]
@@ -214,51 +180,6 @@ def compute_atomwise_denoising_pos_and_force_hybrid_loss(
 
 @registry.register_trainer("equiformerv2_dens")
 class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
-    """
-    1.  We add a denoising objective to the original S2EF task.
-    2.  The denoising objective is that we take as input
-        atom types, node-wise forces and 3D coordinates perturbed with Gaussian noises and then
-        output energy of the original structure (3D coordinates without any perturbation) and
-        the node-wise noises added to the original structure.
-    3.  This should make models leverage more from training data and enable data augmentation for
-        the S2EF task.
-    4.  We should only modify the training part.
-    5.  For normalizing the outputs of noise prediction, if we use `fixed_noise_std = True`, we use
-        `std` for the normalization factor. Otherwise, we use `std_high` when `fixed_noise_std = False`.
-
-    Args:
-        task (dict): Task configuration.
-        model (dict): Model configuration.
-        outputs (dict): Dictionary of model output configuration.
-        dataset (dict): Dataset configuration. The dataset needs to be a SinglePointLMDB dataset.
-        optimizer (dict): Optimizer configuration.
-        loss_functions (dict): Loss function configuration.
-        evaluation_metrics (dict): Evaluation metrics configuration.
-        identifier (str): Experiment identifier that is appended to log directory.
-        run_dir (str, optional): Path to the run directory where logs are to be saved.
-            (default: :obj:`None`)
-        timestamp_id (str, optional): timestamp identifier.
-        run_dir (str, optional): Run directory used to save checkpoints and results.
-        is_debug (bool, optional): Run in debug mode.
-            (default: :obj:`False`)
-        print_every (int, optional): Frequency of printing logs.
-            (default: :obj:`100`)
-        seed (int, optional): Random number seed.
-            (default: :obj:`None`)
-        logger (str, optional): Type of logger to be used.
-            (default: :obj:`wandb`)
-        local_rank (int, optional): Local rank of the process, only applicable for distributed training.
-            (default: :obj:`0`)
-        amp (bool, optional): Run using automatic mixed precision.
-            (default: :obj:`False`)
-        cpu (bool): If True will run on CPU. Default is False, will attempt to use cuda.
-        name (str): Trainer name.
-        slurm (dict): Slurm configuration. Currently just for keeping track.
-            (default: :obj:`{}`)
-        gp_gpus (int, optional): Number of graph parallel GPUs.
-        inference_only (bool): If true trainer will be loaded for inference only.
-            (ie datasets, optimizer, schedular, etc, will not be instantiated)
-    """
 
     def __init__(
         self,
@@ -270,8 +191,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
         loss_functions: dict[str, str | float],
         evaluation_metrics: dict[str, str],
         identifier: str,
-        # TODO: dealing with local rank is dangerous
-        # T201111838 remove this and use CUDA_VISIBILE_DEVICES instead so trainers don't need to know about which devie to use
         local_rank: int,
         timestamp_id: str | None = None,
         run_dir: str | None = None,
@@ -312,7 +231,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
             inference_only=inference_only,
         )
 
-        # for denoising positions
         self.use_denoising_pos = self.config["optim"]["use_denoising_pos"]
         self.denoising_pos_params = DenoisingPosParams(
             **self.config["optim"]["denoising_pos_params"]
@@ -352,8 +270,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
             primary_metric = self.primary_metric
         self.metrics = {}
 
-        # Calculate start_epoch from step instead of loading the epoch number
-        # to prevent inconsistencies due to different batch size in checkpoint.
         start_epoch = self.step // len(self.train_loader)
 
         for epoch_int in range(start_epoch, self.config["optim"]["max_epochs"]):
@@ -366,10 +282,8 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                 self.step = epoch_int * len(self.train_loader) + i + 1
                 self.model.train()
 
-                # Get a batch.
                 batch = next(train_loader_iter)
 
-                # for denoising positions
                 if (
                     self.use_denoising_pos
                     and np.random.rand() < self.denoising_pos_params.prob
@@ -391,12 +305,10 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                             all_atoms=self.denoising_pos_params.all_atoms,
                         )
 
-                # Forward, loss, backward. #TODO update this with new signatures
                 with torch.autocast("cuda", enabled=self.scaler is not None):
                     out = self._forward(batch)
                     loss = self._compute_loss(out, batch)
 
-                # Compute metrics.
                 self.metrics = self._compute_metrics(
                     out,
                     batch,
@@ -408,7 +320,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                 loss = self.scaler.scale(loss) if self.scaler else loss
                 self._backward(loss)
 
-                # Log metrics.
                 log_dict = {k: self.metrics[k]["metric"] for k in self.metrics}
                 log_dict.update(
                     {
@@ -436,7 +347,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                 if checkpoint_every != -1 and self.step % checkpoint_every == 0:
                     self.save(checkpoint_file="checkpoint.pt", training_state=True)
 
-                # Evaluate on val set every `eval_every` iterations.
                 if self.step % eval_every == 0 or i == (len(self.train_loader) - 1):
                     if self.val_loader is not None:
                         if i == (len(self.train_loader) - 1):
@@ -492,7 +402,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                     ].norm(denoising_pos_target)
 
                 if hasattr(batch, "noise_mask"):
-                    # for partially corrupted structures
                     target = batch.forces
                     if self.normalizers.get("forces", False):
                         target = self.normalizers["forces"].norm(target)
@@ -512,8 +421,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                     self.output_targets[target_name]["level"] == "atom"
                     and self.output_targets[target_name]["train_on_free_atoms"]
                 ):
-                    # If `all_atoms` == True when training on only free atoms,
-                    # we also add noise to and denoise fixed atoms.
                     if self.denoising_pos_params.all_atoms:
                         if hasattr(batch, "noise_mask"):
                             mask = mask.view(-1, 1) | noise_mask
@@ -523,7 +430,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                             ).view(-1, 1)
 
                     if hasattr(batch, "noise_mask"):
-                        # for partially corrupted structures
                         loss.append(
                             compute_atomwise_denoising_pos_and_force_hybrid_loss(
                                 pred=pred,
@@ -549,7 +455,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                         )
                 else:
                     if hasattr(batch, "noise_mask"):
-                        # for partially corrupted structures
                         loss.append(
                             compute_atomwise_denoising_pos_and_force_hybrid_loss(
                                 pred=pred,
@@ -586,17 +491,13 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
 
                 num_atoms_in_batch = natoms.numel()
 
-                ### reshape accordingly: num_atoms_in_batch, -1 or num_systems_in_batch, -1
                 if self.output_targets[target_name]["level"] == "atom":
                     target = target.view(num_atoms_in_batch, -1)
                 else:
                     target = target.view(batch_size, -1)
 
-            # to keep the loss coefficient weights balanced we remove linear references
-            # subtract element references from target data
             if target_name in self.elementrefs:
                 target = self.elementrefs[target_name].dereference(target, batch)
-            # normalize the targets data
             if target_name in self.normalizers:
                 target = self.normalizers[target_name].norm(target)
 
@@ -611,7 +512,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                 )
             )
 
-        # Sanity check to make sure the compute graph is correct.
         for lc in loss:
             assert hasattr(lc, "grad_fn")
 
@@ -620,14 +520,11 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
     def _compute_metrics(self, out, batch, evaluator, metrics=None):
         if metrics is None:
             metrics = {}
-        # this function changes the values in the out dictionary,
-        # make a copy instead of changing them in the callers version
         out = {k: v.clone() for k, v in out.items()}
 
         natoms = batch.natoms
         batch_size = natoms.numel()
 
-        ### Retrieve free atoms
         fixed = batch.fixed
         mask = fixed == 0
 
@@ -703,7 +600,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                     out[target_name] = out[target_name][mask]
                     num_atoms_in_batch = natoms.sum()
 
-                ### reshape accordingly: num_atoms_in_batch, -1 or num_systems_in_batch, -1
                 if self.output_targets[target_name]["level"] == "atom":
                     target = target.view(num_atoms_in_batch, -1)
                 else:
@@ -777,7 +673,6 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                 pred = self._denorm_preds(target_key, out[target_key], batch)
 
                 if per_image:
-                    ### Save outputs in desired precision, default float16
                     if (
                         self.config["outputs"][target_key].get(
                             "prediction_dtype", "float16"
@@ -793,13 +688,11 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
 
                     pred = pred.detach().cpu().to(dtype)
 
-                    ### Split predictions into per-image predictions
                     if self.config["outputs"][target_key]["level"] == "atom":
                         batch_natoms = batch.natoms
                         batch_fixed = batch.fixed
                         per_image_pred = torch.split(pred, batch_natoms.tolist())
 
-                        ### Save out only free atom, EvalAI does not need fixed atoms
                         _per_image_fixed = torch.split(
                             batch_fixed, batch_natoms.tolist()
                         )
@@ -811,13 +704,11 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
                             [free_pred.shape[0] for free_pred in _per_image_free_preds]
                         )
                         per_image_pred = _per_image_free_preds
-                    ### Assumes system level properties are of the same dimension
                     else:
                         per_image_pred = pred.numpy()
                         _chunk_idx = None
 
                     predictions[f"{target_key}"].extend(per_image_pred)
-                    ### Backwards compatibility, retain 'chunk_idx' for forces.
                     if _chunk_idx is not None:
                         if target_key == "forces":
                             predictions["chunk_idx"].extend(_chunk_idx)
@@ -829,11 +720,9 @@ class DenoisingForcesTrainer(EquiformerV2ForcesTrainer):
             if not per_image:
                 return predictions
 
-            ### Get unique system identifiers
             sids = (
                 batch.sid.tolist() if isinstance(batch.sid, torch.Tensor) else batch.sid
             )
-            ## Support naming structure for OC20 S2EF
             if "fid" in batch:
                 fids = (
                     batch.fid.tolist()

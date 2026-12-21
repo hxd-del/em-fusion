@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -54,9 +48,8 @@ with contextlib.suppress(ImportError):
 if typing.TYPE_CHECKING:
     from torch_geometric.data.batch import Batch
 
-# Statistics of IS2RE 100K
 _AVG_NUM_NODES = 77.81317
-_AVG_DEGREE = 23.395238876342773  # IS2RE: 100k, max_radius = 5, max_neighbors = 100
+_AVG_DEGREE = 23.395238876342773
 
 
 @deprecated(
@@ -85,63 +78,6 @@ class EquiformerV2EnergyHead(EqV2ScalarHead):
 
 @registry.register_model("equiformer_v2_backbone")
 class EquiformerV2Backbone(nn.Module, GraphModelMixin):
-    """
-    Equiformer with graph attention built upon SO(2) convolution and feedforward network built upon S2 activation
-
-    Args:
-        use_pbc (bool):         Use periodic boundary conditions
-        use_pbc_single (bool):         Process batch PBC graphs one at a time
-        regress_forces (bool):  Compute forces
-        otf_graph (bool):       Compute graph On The Fly (OTF)
-        max_neighbors (int):    Maximum number of neighbors per atom
-        max_radius (float):     Maximum distance between nieghboring atoms in Angstroms
-        max_num_elements (int): Maximum atomic number
-
-        num_layers (int):             Number of layers in the GNN
-        sphere_channels (int):        Number of spherical channels (one set per resolution)
-        attn_hidden_channels (int): Number of hidden channels used during SO(2) graph attention
-        num_heads (int):            Number of attention heads
-        attn_alpha_head (int):      Number of channels for alpha vector in each attention head
-        attn_value_head (int):      Number of channels for value vector in each attention head
-        ffn_hidden_channels (int):  Number of hidden channels used during feedforward network
-        norm_type (str):            Type of normalization layer (['layer_norm', 'layer_norm_sh', 'rms_norm_sh'])
-
-        lmax_list (int):              List of maximum degree of the spherical harmonics (1 to 10)
-        mmax_list (int):              List of maximum order of the spherical harmonics (0 to lmax)
-        grid_resolution (int):        Resolution of SO3_Grid
-
-        num_sphere_samples (int):     Number of samples used to approximate the integration of the sphere in the output blocks
-
-        edge_channels (int):                Number of channels for the edge invariant features
-        use_atom_edge_embedding (bool):     Whether to use atomic embedding along with relative distance for edge scalar features
-        share_atom_edge_embedding (bool):   Whether to share `atom_edge_embedding` across all blocks
-        use_m_share_rad (bool):             Whether all m components within a type-L vector of one channel share radial function weights
-        distance_function ("gaussian", "sigmoid", "linearsigmoid", "silu"):  Basis function used for distances
-
-        attn_activation (str):      Type of activation function for SO(2) graph attention
-        use_s2_act_attn (bool):     Whether to use attention after S2 activation. Otherwise, use the same attention as Equiformer
-        use_attn_renorm (bool):     Whether to re-normalize attention weights
-        ffn_activation (str):       Type of activation function for feedforward network
-        use_gate_act (bool):        If `True`, use gate activation. Otherwise, use S2 activation
-        use_grid_mlp (bool):        If `True`, use projecting to grids and performing MLPs for FFNs.
-        use_sep_s2_act (bool):      If `True`, use separable S2 activation when `use_gate_act` is False.
-
-        alpha_drop (float):         Dropout rate for attention weights
-        drop_path_rate (float):     Drop path rate
-        proj_drop (float):          Dropout rate for outputs of attention and FFN in Transformer blocks
-
-        weight_init (str):          ['normal', 'uniform'] initialization of weights of linear layers except those in radial functions
-        enforce_max_neighbors_strictly (bool):      When edges are subselected based on the `max_neighbors` arg, arbitrarily select amongst equidistant / degenerate edges to have exactly the correct number.
-        avg_num_nodes (float):      Average number of nodes per graph
-        avg_degree (float):         Average degree of nodes in the graph
-
-        use_energy_lin_ref (bool):  Whether to add the per-atom energy references during prediction.
-                                    During training and validation, this should be kept `False` since we use the `lin_ref` parameter in the OC22 dataloader to subtract the per-atom linear references from the energy targets.
-                                    During prediction (where we don't have energy targets), this can be set to `True` to add the per-atom linear references to the predicted energies.
-        load_energy_lin_ref (bool): Whether to add nn.Parameters for the per-element energy references.
-                                    This additional flag is there to ensure compatibility when strict-loading checkpoints, since the `use_energy_lin_ref` flag can be either True or False even if the model is trained with linear references.
-                                    You can't have use_energy_lin_ref = True and load_energy_lin_ref = False, since the model will not have the parameters for the linear references. All other combinations are fine.
-    """
 
     def __init__(
         self,
@@ -263,18 +199,16 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
 
         self.enforce_max_neighbors_strictly = enforce_max_neighbors_strictly
 
-        self.device = "cpu"  # torch.cuda.current_device()
+        self.device = "cpu"
 
         self.grad_forces = False
         self.num_resolutions: int = len(self.lmax_list)
         self.sphere_channels_all: int = self.num_resolutions * self.sphere_channels
 
-        # Weights for message initialization
         self.sphere_embedding = nn.Embedding(
             self.max_num_elements, self.sphere_channels_all
         )
 
-        # Initialize the function used to measure the distances between atoms
         assert self.distance_function in [
             "gaussian",
         ]
@@ -285,16 +219,13 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
                 600,
                 2.0,
             )
-            # self.distance_expansion = GaussianRadialBasisLayer(num_basis=self.num_distance_basis, cutoff=self.max_radius)
         else:
             raise ValueError
 
-        # Initialize the sizes of radial functions (input channels and 2 hidden channels)
         self.edge_channels_list = [int(self.distance_expansion.num_output)] + [
             self.edge_channels
         ] * 2
 
-        # Initialize atom edge embedding
         if self.share_atom_edge_embedding and self.use_atom_edge_embedding:
             self.source_embedding = nn.Embedding(
                 self.max_num_elements, self.edge_channels_list[-1]
@@ -308,15 +239,12 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
         else:
             self.source_embedding, self.target_embedding = None, None
 
-        # Initialize the module that compute WignerD matrices and other values for spherical harmonic calculations
         self.SO3_rotation = nn.ModuleList()
         for i in range(self.num_resolutions):
             self.SO3_rotation.append(SO3_Rotation(self.lmax_list[i]))
 
-        # Initialize conversion between degree l and order m layouts
         self.mappingReduced = CoefficientMappingModule(self.lmax_list, self.mmax_list)
 
-        # Initialize the transformations between spherical and grid representations
         self.SO3_grid = ModuleListInfo(
             f"({max(self.lmax_list)}, {max(self.lmax_list)})"
         )
@@ -333,7 +261,6 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
                 )
             self.SO3_grid.append(SO3_m_grid)
 
-        # Edge-degree embedding
         self.edge_degree_embedding = EdgeDegreeEmbedding(
             self.sphere_channels,
             self.lmax_list,
@@ -346,7 +273,6 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
             rescale_factor=self.avg_degree,
         )
 
-        # Initialize the blocks for each layer of EquiformerV2
         self.blocks = nn.ModuleList()
         for _ in range(self.num_layers):
             block = TransBlockV2(
@@ -380,7 +306,6 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
             )
             self.blocks.append(block)
 
-        # Output blocks for energy and forces
         self.norm = get_normalization_layer(
             self.norm_type,
             lmax=max(self.lmax_list),
@@ -429,36 +354,15 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
             graph.edge_distance = edge_distance
             graph.edge_distance_vec = edge_distance_vec
 
-        ###############################################################
-        # Entering Graph Parallel Region
-        # after this point, if using gp, then node, edge tensors are split
-        # across the graph parallel ranks, some full tensors such as
-        # atomic_numbers_full are required because we need to index into the
-        # full graph when computing edge embeddings or reducing nodes from neighbors
-        #
-        # all tensors that do not have the suffix "_full" refer to the partial tensors.
-        # if not using gp, the full values are equal to the partial values
-        # ie: atomic_numbers_full == atomic_numbers
-        ###############################################################
 
-        ###############################################################
-        # Initialize data structures
-        ###############################################################
-
-        # Compute 3x3 rotation matrix per edge
         edge_rot_mat = self._init_edge_rot_mat(
             data, graph.edge_index, graph.edge_distance_vec
         )
 
-        # Initialize the WignerD matrices and other values for spherical harmonic calculations
         for i in range(self.num_resolutions):
             self.SO3_rotation[i].set_wigner(edge_rot_mat)
 
-        ###############################################################
-        # Initialize node embeddings
-        ###############################################################
 
-        # Init per node representations using an atomic number based embedding
         x = SO3_Embedding(
             len(atomic_numbers),
             self.lmax_list,
@@ -469,7 +373,6 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
 
         offset_res = 0
         offset = 0
-        # Initialize the l = 0, m = 0 coefficients for each resolution
         for i in range(self.num_resolutions):
             if self.num_resolutions == 1:
                 x.embedding[:, offset_res, :] = self.sphere_embedding(atomic_numbers)
@@ -480,22 +383,20 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
             offset = offset + self.sphere_channels
             offset_res = offset_res + int((self.lmax_list[i] + 1) ** 2)
 
-        # Edge encoding (distance and atom edge)
         graph.edge_distance = self.distance_expansion(graph.edge_distance)
         if self.share_atom_edge_embedding and self.use_atom_edge_embedding:
             source_element = graph.atomic_numbers_full[
                 graph.edge_index[0]
-            ]  # Source atom atomic number
+            ]
             target_element = graph.atomic_numbers_full[
                 graph.edge_index[1]
-            ]  # Target atom atomic number
+            ]
             source_embedding = self.source_embedding(source_element)
             target_embedding = self.target_embedding(target_element)
             graph.edge_distance = torch.cat(
                 (graph.edge_distance, source_embedding, target_embedding), dim=1
             )
 
-        # Edge-degree embedding
         edge_degree = self.edge_degree_embedding(
             graph.atomic_numbers_full,
             graph.edge_distance,
@@ -505,33 +406,29 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
         )
         x.embedding = x.embedding + edge_degree.embedding
 
-        ###############################################################
-        # Update spherical node embeddings
-        ###############################################################
 
         for i in range(self.num_layers):
             if self.activation_checkpoint:
                 x = torch.utils.checkpoint.checkpoint(
                     self.blocks[i],
-                    x,  # SO3_Embedding
+                    x,
                     graph.atomic_numbers_full,
                     graph.edge_distance,
                     graph.edge_index,
-                    data_batch,  # for GraphDropPath
+                    data_batch,
                     graph.node_offset,
                     use_reentrant=not self.training,
                 )
             else:
                 x = self.blocks[i](
-                    x,  # SO3_Embedding
+                    x,
                     graph.atomic_numbers_full,
                     graph.edge_distance,
                     graph.edge_index,
-                    batch=data_batch,  # for GraphDropPath
+                    batch=data_batch,
                     node_offset=graph.node_offset,
                 )
 
-        # Final layer norm
         x.embedding = self.norm(x.embedding)
 
         return {"node_embedding": x, "graph": graph}
@@ -544,17 +441,13 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
         edge_distance,
         edge_distance_vec,
     ):
-        """Graph Parallel
-        This creates the required partial tensors for each rank given the full tensors.
-        The tensors are split on the dimension along the node index using node_partition.
-        """
         node_partition = gp_utils.scatter_to_model_parallel_region(
             torch.arange(len(atomic_numbers_full)).to(self.device)
         )
         edge_partition = torch.where(
             torch.logical_and(
                 edge_index[1] >= node_partition.min(),
-                edge_index[1] <= node_partition.max(),  # TODO: 0 or 1?
+                edge_index[1] <= node_partition.max(),
             )
         )[0]
         edge_index = edge_index[:, edge_partition]
@@ -572,7 +465,6 @@ class EquiformerV2Backbone(nn.Module, GraphModelMixin):
             edge_distance_vec,
         )
 
-    # Initialize the edge rotation matrics
     def _init_edge_rot_mat(self, data, edge_index, edge_distance_vec):
         return init_edge_rot_mat(edge_distance_vec)
 

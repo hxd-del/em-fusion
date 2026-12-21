@@ -60,51 +60,17 @@ def change_path_for_pypi(
     install_dir: Path,
     test_par_dir: Path | None,
 ) -> list[Path]:
-    """
-    Modify or exclude files from download if running in a PyPi-installed
-    build.
-
-    Installation of FAIR-Chem with PyPi does not include the entire
-    directory structure of the fairchem repo. As such, files outside of
-    `src` can't be downloaded and those in `src` should actually be in the
-    `site-packages` directory. If a user wants these files, they must
-    build from the git repo.
-
-    If the tests have been separately downloaded (e.g. from the git repo),
-    then we can download if we've been told where those tests have been
-    downloaded to. Note that we can't divine that location from anything
-    in fairchem.core because they would have to be somewhere "unexpected"
-    since we've built with PyPi which shouldn't have tests at all.
-
-    :param files_to_download: List of files to be downloaded
-    :param par_dir: the parent directory of the PyPi build,
-                    probably "site-packages"
-    :param install_dir: path to where fairchem.core was installed
-    :param test_par_dir: path to where tests have been downloaded
-                         (not necessarily the same as install_dir)
-    :return: modified list of files to be downloaded
-    """
     new_files = []
     for file in files_to_download:
-        # We check the top-level name of the file so we know if it has a
-        # home in PyPi builds
         top_level_name = file.parts[0]
         if top_level_name == "tests" and test_par_dir is not None:
             new_files.append(test_par_dir / file)
         elif top_level_name == "src":
-            # turn `src` into `site-packages` or whatever the correct name is
             new_files.append(install_dir / Path(str(file).replace("src", par_dir, 1)))
     return new_files
 
 
 def download_file_group(file_group: str, test_par_dir: Path | None = None) -> None:
-    """
-    Download the given file group.
-
-    :param file_group: Name of group of files to download
-    :param test_par_dir: Parent directory where fairchem tests have been
-                         downloaded
-    """
     if file_group in FILE_GROUPS:
         files_to_download = FILE_GROUPS[file_group]
     elif file_group == "ALL":
@@ -115,12 +81,7 @@ def download_file_group(file_group: str, test_par_dir: Path | None = None) -> No
         )
 
     fc_root = fairchem_root()
-    # The grandparent of fairchem_root is the install location,
-    # this is the git repo top-level directory for dev builds, i.e. `fairchem`
     install_dir = fc_root.parent.parent
-    # The parent of fairchem_root is `src` on git repo/dev builds and
-    # usually `site-packages` for PyPi builds (to be safe, we don't assume
-    # that name)
     fc_parent = str(fc_root.parent.name)
     if fc_parent != "src":
         files_to_download = change_path_for_pypi(

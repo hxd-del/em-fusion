@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -15,7 +9,6 @@ if TYPE_CHECKING:
 
 
 class ManagedAttribute:
-    """A descriptor helper to manage setting/access to an attribute of a class"""
 
     def __init__(self, enforced_type: type | None = None):
         self._enforced_type = enforced_type

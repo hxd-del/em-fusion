@@ -1,8 +1,3 @@
-# 随机初始化 GemNet-T。不加载任何权重，也不读 scale_file。
-# 构造函数没有宽度默认值，下面的整数是 OC20 GemNet-dT base。
-# 力预测关掉。有效 batch = 8 × 4 × 8 = 256。
-#
-# CUDA_VISIBLE_DEVICES=0,1,2,3 python others/gemnet_t/train.py
 
 seed: 42
 run_name: gemnet_t_is2re_460k

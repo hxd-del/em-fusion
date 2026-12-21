@@ -1,27 +1,3 @@
-"""
-diagnose_ebase.py
------------------
-量化冻结 EquiformerV2 的基线能量 E_base 到底在预测什么。
-
-背景：
-    eq2_31M_ec4_allmd.pt 是 S2EF checkpoint，其 energy_block 预测的是
-    「给定结构的能量」。EM-Fusion 把它作用在 IS2RE 的**初始结构**上，
-    因此 E_base 近似 E(initial) ≈ y_init，而回归目标是 y_relaxed。
-    两者之间相差一整个弛豫过程，残差头需要承担这个系统偏移。
-
-本脚本输出：
-    - MAE(E_base, y_init)     —— E_base 是否真在预测初始结构能量
-    - MAE(E_base, y_relaxed)  —— 直接用 E_base 当预测的误差（残差头的起点）
-    - 最优仿射拟合 y_relaxed ≈ a·E_base + b 的 a / b / R² / 残差 std
-    - 残差 (y_relaxed - E_base) 的 mean / std —— 供 e_shift / res_std 初始化
-
-结果写入 JSON，由 EMFusionModel 在构建时读取做仿射标定。
-
-使用方式：
-    python scripts/diagnose_ebase.py \
-        --lmdb data/100k/train/data.lmdb \
-        --num-samples 2000
-"""
 
 from __future__ import annotations
 
@@ -41,7 +17,6 @@ from em_fusion.models.equiformer_branch import EquiformerBranch
 
 
 def _collate(graphs: list):
-    """按 fairchem 约定组 batch（与 em_dataset.collate_fn 中图部分一致）。"""
     from torch_geometric.data import Batch as PyGBatch
 
     batch = PyGBatch.from_data_list(graphs)
@@ -51,7 +26,6 @@ def _collate(graphs: list):
 
 
 def iter_samples(lmdb_path: Path, num_samples: int):
-    """均匀抽样遍历 LMDB，产出 (graph, y_init, y_relaxed)。"""
     env = lmdb.open(
         str(lmdb_path),
         subdir=lmdb_path.is_dir(),
@@ -67,7 +41,6 @@ def iter_samples(lmdb_path: Path, num_samples: int):
         if total is None:
             total = sum(1 for k, _ in txn.cursor() if k not in (b"length", b"metadata"))
 
-        # 均匀跨步抽样，避免只看 LMDB 开头（可能按体系聚集）
         step = max(1, total // num_samples)
         taken = 0
         for idx in range(0, total, step):
@@ -91,7 +64,6 @@ def iter_samples(lmdb_path: Path, num_samples: int):
 
 
 def affine_fit(x: torch.Tensor, y: torch.Tensor) -> tuple[float, float, float]:
-    """最小二乘拟合 y ≈ a·x + b，返回 (a, b, R²)。"""
     x = x.double()
     y = y.double()
     x_mean, y_mean = x.mean(), y.mean()
@@ -168,7 +140,7 @@ def main():
     y_relaxed = torch.tensor(y_relaxed_all, dtype=torch.float32)
     n = e_base.numel()
 
-    residual = y_relaxed - e_base          # 残差头需要学的量
+    residual = y_relaxed - e_base
     res_mean = float(residual.mean())
     res_std = float(residual.std())
 
@@ -190,7 +162,6 @@ def main():
         "e_base_std": float(e_base.std()),
         "y_relaxed_mean": float(y_relaxed.mean()),
         "y_relaxed_std": float(y_relaxed.std()),
-        # 供 EMFusionModel 使用
         "e_shift_init": res_mean,
         "res_std": res_std,
         "affine_a": a,
@@ -198,8 +169,6 @@ def main():
         "affine_r2": r2,
         "affine_residual_std": resid_affine_std,
         "mae_ebase_vs_y_relaxed": float(residual.abs().mean()),
-        # EMFusionModel 直接消费的推荐标定：用仿射拟合值而非 a=1，
-        # 否则 E_base 会被以约 1/a 的倍率过度放大进预测。
         "recommended_e_scale": a,
         "recommended_e_shift": b,
         "recommended_res_std": resid_affine_std,

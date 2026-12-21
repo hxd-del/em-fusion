@@ -1,4 +1,3 @@
-"""每个 epoch 把 loss/MAE 写入 CSV，训练结束画两张 SVG 曲线。"""
 
 from __future__ import annotations
 
@@ -6,7 +5,6 @@ import csv
 import html
 from pathlib import Path
 
-# train + 四个 IS2RE 验证集
 _LINE_COLORS = {
     "train": "#2563eb",
     "val_id": "#16a34a",
@@ -30,7 +28,6 @@ def _as_float(logs: dict, key: str) -> float | None:
 
 
 def collect_epoch_row(epoch: int, logs: dict, val_set_names: list[str]) -> dict:
-    """从 Lightning callback_metrics 抽一行（训练集 + 各验证集）。"""
     row: dict = {
         "epoch": int(epoch),
         "train_loss": _as_float(logs, "train/loss_epoch"),
@@ -128,7 +125,6 @@ def write_curve_svg(
     series: list[tuple[str, str]],
     best_epoch: int | None = None,
 ) -> None:
-    """series: [(legend, column_name), ...]"""
     named = []
     all_y = []
     all_x = []
@@ -229,7 +225,6 @@ def write_epoch_artifacts(
     val_set_names: list[str],
     best_epoch: int | None = None,
 ) -> None:
-    """写出 metrics.csv、loss.svg、mae.svg。"""
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     write_metrics_csv(log_dir / "metrics.csv", rows, val_set_names)

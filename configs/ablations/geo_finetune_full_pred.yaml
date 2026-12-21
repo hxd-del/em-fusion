@@ -1,15 +1,3 @@
-# 从 G1 epoch27 接着训：保留 PredHead，解开全部 backbone。
-#   Ê = a·E_eq + b + σ·PredHead(F_geo)
-# 不要用 geo_finetune_ebase.yaml / geo_finetune_full.yaml，那两份会关掉 PredHead。
-#
-# backbone_init 会载入 backbone、a/b、PredHead 和不变读出。
-# energy_block 保持冻结。
-# 成功标准：四套平均低于 G1 的 0.530。
-#
-# 全量反传比 G1 吃显存。有效 batch = 8 × 2 × 4 = 64。
-# OOM 时把 batch_size 降到 4，grad_accum 提到 8。
-#
-# CUDA_VISIBLE_DEVICES=3,4,7 python scripts/train.py --config configs/ablations/geo_finetune_full_pred.yaml
 
 seed: 42
 run_name: "geo_ft_full_pred"

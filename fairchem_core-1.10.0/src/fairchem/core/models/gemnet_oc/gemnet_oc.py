@@ -1,8 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -48,136 +43,6 @@ if typing.TYPE_CHECKING:
 
 @registry.register_model("gemnet_oc")
 class GemNetOC(nn.Module, GraphModelMixin):
-    """
-    Arguments
-    ---------
-    num_spherical: int
-        Controls maximum frequency.
-    num_radial: int
-        Controls maximum frequency.
-    num_blocks: int
-        Number of building blocks to be stacked.
-
-    emb_size_atom: int
-        Embedding size of the atoms.
-    emb_size_edge: int
-        Embedding size of the edges.
-    emb_size_trip_in: int
-        (Down-projected) embedding size of the quadruplet edge embeddings
-        before the bilinear layer.
-    emb_size_trip_out: int
-        (Down-projected) embedding size of the quadruplet edge embeddings
-        after the bilinear layer.
-    emb_size_quad_in: int
-        (Down-projected) embedding size of the quadruplet edge embeddings
-        before the bilinear layer.
-    emb_size_quad_out: int
-        (Down-projected) embedding size of the quadruplet edge embeddings
-        after the bilinear layer.
-    emb_size_aint_in: int
-        Embedding size in the atom interaction before the bilinear layer.
-    emb_size_aint_out: int
-        Embedding size in the atom interaction after the bilinear layer.
-    emb_size_rbf: int
-        Embedding size of the radial basis transformation.
-    emb_size_cbf: int
-        Embedding size of the circular basis transformation (one angle).
-    emb_size_sbf: int
-        Embedding size of the spherical basis transformation (two angles).
-
-    num_before_skip: int
-        Number of residual blocks before the first skip connection.
-    num_after_skip: int
-        Number of residual blocks after the first skip connection.
-    num_concat: int
-        Number of residual blocks after the concatenation.
-    num_atom: int
-        Number of residual blocks in the atom embedding blocks.
-    num_output_afteratom: int
-        Number of residual blocks in the output blocks
-        after adding the atom embedding.
-    num_atom_emb_layers: int
-        Number of residual blocks for transforming atom embeddings.
-    num_global_out_layers: int
-        Number of final residual blocks before the output.
-
-    regress_forces: bool
-        Whether to predict forces. Default: True
-    direct_forces: bool
-        If True predict forces based on aggregation of interatomic directions.
-        If False predict forces based on negative gradient of energy potential.
-    use_pbc: bool
-        Whether to use periodic boundary conditions.
-    use_pbc_single:
-        Process batch PBC graphs one at a time
-    scale_backprop_forces: bool
-        Whether to scale up the energy and then scales down the forces
-        to prevent NaNs and infs in backpropagated forces.
-
-    cutoff: float
-        Embedding cutoff for interatomic connections and embeddings in Angstrom.
-    cutoff_qint: float
-        Quadruplet interaction cutoff in Angstrom.
-        Optional. Uses cutoff per default.
-    cutoff_aeaint: float
-        Edge-to-atom and atom-to-edge interaction cutoff in Angstrom.
-        Optional. Uses cutoff per default.
-    cutoff_aint: float
-        Atom-to-atom interaction cutoff in Angstrom.
-        Optional. Uses maximum of all other cutoffs per default.
-    max_neighbors: int
-        Maximum number of neighbors for interatomic connections and embeddings.
-    max_neighbors_qint: int
-        Maximum number of quadruplet interactions per embedding.
-        Optional. Uses max_neighbors per default.
-    max_neighbors_aeaint: int
-        Maximum number of edge-to-atom and atom-to-edge interactions per embedding.
-        Optional. Uses max_neighbors per default.
-    max_neighbors_aint: int
-        Maximum number of atom-to-atom interactions per atom.
-        Optional. Uses maximum of all other neighbors per default.
-    enforce_max_neighbors_strictly: bool
-        When subselected edges based on max_neighbors args, arbitrarily
-        select amongst degenerate edges to have exactly the correct number.
-    rbf: dict
-        Name and hyperparameters of the radial basis function.
-    rbf_spherical: dict
-        Name and hyperparameters of the radial basis function used as part of the
-        circular and spherical bases.
-        Optional. Uses rbf per default.
-    envelope: dict
-        Name and hyperparameters of the envelope function.
-    cbf: dict
-        Name and hyperparameters of the circular basis function.
-    sbf: dict
-        Name and hyperparameters of the spherical basis function.
-    extensive: bool
-        Whether the output should be extensive (proportional to the number of atoms)
-    forces_coupled: bool
-        If True, enforce that |F_st| = |F_ts|. No effect if direct_forces is False.
-    output_init: str
-        Initialization method for the final dense layer.
-    activation: str
-        Name of the activation function.
-    scale_file: str
-        Path to the pytorch file containing the scaling factors.
-
-    quad_interaction: bool
-        Whether to use quadruplet interactions (with dihedral angles)
-    atom_edge_interaction: bool
-        Whether to use atom-to-edge interactions
-    edge_atom_interaction: bool
-        Whether to use edge-to-atom interactions
-    atom_interaction: bool
-        Whether to use atom-to-atom interactions
-
-    scale_basis: bool
-        Whether to use a scaling layer in the raw basis function for better
-        numerical stability.
-    qint_tags: list
-        Which atom tags to use quadruplet interactions for.
-        0=sub-surface bulk, 1=surface, 2=adsorbate atoms.
-    """
 
     def __init__(
         self,
@@ -234,7 +99,7 @@ class GemNetOC(nn.Module, GraphModelMixin):
         num_elements: int = 83,
         otf_graph: bool = False,
         scale_file: str | None = None,
-        **kwargs,  # backwards compatibility with deprecated arguments
+        **kwargs,
     ) -> None:
         if qint_tags is None:
             qint_tags = [0, 1, 2]
@@ -293,13 +158,11 @@ class GemNetOC(nn.Module, GraphModelMixin):
             num_radial, num_spherical, emb_size_rbf, emb_size_cbf, emb_size_sbf
         )
 
-        # Embedding blocks
         self.atom_emb = AtomEmbedding(emb_size_atom, num_elements)
         self.edge_emb = EdgeEmbedding(
             emb_size_atom, num_radial, emb_size_edge, activation=activation
         )
 
-        # Interaction Blocks
         int_blocks = []
         for _ in range(num_blocks):
             int_blocks.append(
@@ -548,7 +411,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
         emb_size_cbf,
         emb_size_sbf,
     ):
-        # Share basis down projections across all interaction blocks
         if self.quad_interaction:
             self.mlp_rbf_qint = Dense(
                 num_radial,
@@ -588,7 +450,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
         )
         self.mlp_cbf_tint = BasisEmbedding(num_radial, emb_size_cbf, num_spherical)
 
-        # Share the dense Layer of the atom embedding block accross the interaction blocks
         self.mlp_rbf_h = Dense(
             num_radial,
             emb_size_rbf,
@@ -602,7 +463,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
             bias=False,
         )
 
-        # Set shared parameters for better gradients
         self.shared_parameters = [
             (self.mlp_rbf_tint.linear.weight, self.num_blocks),
             (self.mlp_cbf_tint.weight, self.num_blocks),
@@ -636,57 +496,22 @@ class GemNetOC(nn.Module, GraphModelMixin):
         V_qint_st,
         quad_idx,
     ):
-        """Calculate angles for quadruplet-based message passing.
-
-        Arguments
-        ---------
-        V_st: Tensor, shape = (nAtoms, 3)
-            Normalized directions from s to t
-        V_qint_st: Tensor, shape = (nAtoms, 3)
-            Normalized directions from s to t for the quadruplet
-            interaction graph
-        quad_idx: dict of torch.Tensor
-            Indices relevant for quadruplet interactions.
-
-        Returns
-        -------
-        cosφ_cab: Tensor, shape = (num_triplets_inint,)
-            Cosine of angle between atoms c -> a <- b.
-        cosφ_abd: Tensor, shape = (num_triplets_qint,)
-            Cosine of angle between atoms a -> b -> d.
-        angle_cabd: Tensor, shape = (num_quadruplets,)
-            Dihedral angle between atoms c <- a-b -> d.
-        """
-        # ---------------------------------- d -> b -> a ---------------------------------- #
         V_ba = V_qint_st[quad_idx["triplet_in"]["out"]]
-        # (num_triplets_qint, 3)
         V_db = V_st[quad_idx["triplet_in"]["in"]]
-        # (num_triplets_qint, 3)
         cosφ_abd = inner_product_clamped(V_ba, V_db)
-        # (num_triplets_qint,)
 
-        # Project for calculating dihedral angle
-        # Cross product is the same as projection, just 90° rotated
-        V_db_cross = torch.cross(V_db, V_ba, dim=-1)  # a - b -| d
+        V_db_cross = torch.cross(V_db, V_ba, dim=-1)
         V_db_cross = V_db_cross[quad_idx["trip_in_to_quad"]]
-        # (num_quadruplets,)
 
-        # --------------------------------- c -> a <- b ---------------------------------- #
-        V_ca = V_st[quad_idx["triplet_out"]["out"]]  # (num_triplets_in, 3)
-        V_ba = V_qint_st[quad_idx["triplet_out"]["in"]]  # (num_triplets_in, 3)
-        cosφ_cab = inner_product_clamped(V_ca, V_ba)  # (n4Triplets,)
+        V_ca = V_st[quad_idx["triplet_out"]["out"]]
+        V_ba = V_qint_st[quad_idx["triplet_out"]["in"]]
+        cosφ_cab = inner_product_clamped(V_ca, V_ba)
 
-        # Project for calculating dihedral angle
-        # Cross product is the same as projection, just 90° rotated
-        V_ca_cross = torch.cross(V_ca, V_ba, dim=-1)  # c |- a - b
+        V_ca_cross = torch.cross(V_ca, V_ba, dim=-1)
         V_ca_cross = V_ca_cross[quad_idx["trip_out_to_quad"]]
-        # (num_quadruplets,)
 
-        # -------------------------------- c -> a - b <- d -------------------------------- #
         half_angle_cabd = get_angle(V_ca_cross, V_db_cross)
-        # (num_quadruplets,)
         angle_cabd = half_angle_cabd
-        # Ignore parity and just use the half angle.
 
         return cosφ_cab, cosφ_abd, angle_cabd
 
@@ -697,33 +522,9 @@ class GemNetOC(nn.Module, GraphModelMixin):
         reorder_idx: torch.Tensor,
         opposite_neg,
     ) -> torch.Tensor:
-        """Use a mask to remove values of removed edges and then
-        duplicate the values for the correct edge direction.
-
-        Arguments
-        ---------
-        tensor: torch.Tensor
-            Values to symmetrize for the new tensor.
-        mask: torch.Tensor
-            Mask defining which edges go in the correct direction.
-        reorder_idx: torch.Tensor
-            Indices defining how to reorder the tensor values after
-            concatenating the edge values of both directions.
-        opposite_neg: bool
-            Whether the edge in the opposite direction should use the
-            negative tensor value.
-
-        Returns
-        -------
-        tensor_ordered: torch.Tensor
-            A tensor with symmetrized values.
-        """
-        # Mask out counter-edges
         tensor_directed = tensor[mask]
-        # Concatenate counter-edges after normal edges
         sign = 1 - 2 * opposite_neg
         tensor_cat = torch.cat([tensor_directed, sign * tensor_directed])
-        # Reorder everything so the edges of every image are consecutive
         return tensor_cat[reorder_idx]
 
     def symmetrize_edges(
@@ -731,20 +532,10 @@ class GemNetOC(nn.Module, GraphModelMixin):
         graph,
         batch_idx,
     ):
-        """
-        Symmetrize edges to ensure existence of counter-directional edges.
-
-        Some edges are only present in one direction in the data,
-        since every atom has a maximum number of neighbors.
-        We only use i->j edges here. So we lose some j->i edges
-        and add others by making it symmetric.
-        """
         num_atoms = batch_idx.shape[0]
         new_graph = {}
 
-        # Generate mask
         mask_sep_atoms = graph["edge_index"][0] < graph["edge_index"][1]
-        # Distinguish edges between the same (periodic) atom by ordering the cells
         cell_earlier = (
             (graph["cell_offset"][:, 0] < 0)
             | ((graph["cell_offset"][:, 0] == 0) & (graph["cell_offset"][:, 1] < 0))
@@ -758,18 +549,15 @@ class GemNetOC(nn.Module, GraphModelMixin):
         mask_same_atoms &= cell_earlier
         mask = mask_sep_atoms | mask_same_atoms
 
-        # Mask out counter-edges
         edge_index_directed = graph["edge_index"][mask[None, :].expand(2, -1)].view(
             2, -1
         )
 
-        # Concatenate counter-edges after normal edges
         edge_index_cat = torch.cat(
             [edge_index_directed, edge_index_directed.flip(0)],
             dim=1,
         )
 
-        # Count remaining edges per image
         batch_edge = torch.repeat_interleave(
             torch.arange(
                 graph["num_neighbors"].size(0),
@@ -778,14 +566,11 @@ class GemNetOC(nn.Module, GraphModelMixin):
             graph["num_neighbors"],
         )
         batch_edge = batch_edge[mask]
-        # segment_coo assumes sorted batch_edge
-        # Factor 2 since this is only one half of the edges
         ones = batch_edge.new_ones(1).expand_as(batch_edge)
         new_graph["num_neighbors"] = 2 * segment_coo(
             ones, batch_edge, dim_size=graph["num_neighbors"].size(0)
         )
 
-        # Create indexing array
         edge_reorder_idx = repeat_blocks(
             torch.div(new_graph["num_neighbors"], 2, rounding_mode="floor"),
             repeats=2,
@@ -793,7 +578,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
             repeat_inc=edge_index_directed.size(1),
         )
 
-        # Reorder everything so the edges of every image are consecutive
         new_graph["edge_index"] = edge_index_cat[:, edge_reorder_idx]
         new_graph["cell_offset"] = self.select_symmetric_edges(
             graph["cell_offset"], mask, edge_reorder_idx, True
@@ -804,12 +588,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
         new_graph["vector"] = self.select_symmetric_edges(
             graph["vector"], mask, edge_reorder_idx, True
         )
-        # Indices for swapping c->a and a->c (for symmetric MP)
-        # To obtain these efficiently and without any index assumptions,
-        # we get order the counter-edge IDs and then
-        # map this order back to the edge IDs.
-        # Double argsort gives the desired mapping
-        # from the ordered tensor to the original tensor.
         edge_ids = get_edge_id(
             new_graph["edge_index"], new_graph["cell_offset"], num_atoms
         )
@@ -832,7 +610,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
         cutoff=None,
         max_neighbors=None,
     ):
-        """Subselect edges using a stricter cutoff and max_neighbors."""
         subgraph = graph.copy()
 
         if cutoff is not None:
@@ -866,7 +643,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
         return subgraph
 
     def generate_graph_dict(self, data, cutoff, max_neighbors):
-        """Generate a radius/nearest neighbor graph."""
         otf_graph = cutoff > 6 or max_neighbors > 50 or self.otf_graph
         graph = self.generate_graph(
             data,
@@ -874,10 +650,8 @@ class GemNetOC(nn.Module, GraphModelMixin):
             max_neighbors=max_neighbors,
             otf_graph=otf_graph,
         )
-        # These vectors actually point in the opposite direction.
-        # But we want to use col as idx_t for efficient aggregation.
         edge_vector = -graph.edge_distance_vec / graph.edge_distance[:, None]
-        cell_offsets = -graph.cell_offsets  # a - c + offset
+        cell_offsets = -graph.cell_offsets
 
         graph = {
             "edge_index": graph.edge_index,
@@ -887,7 +661,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
             "num_neighbors": graph.neighbors,
         }
 
-        # Mask interaction edges if required
         select_cutoff = None if otf_graph or np.isclose(cutoff, 6) else cutoff
         select_neighbors = None if otf_graph or max_neighbors == 50 else max_neighbors
         return self.subselect_edges(
@@ -906,10 +679,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
         cutoff_orig,
         max_neighbors_orig,
     ):
-        """If the new cutoff and max_neighbors is different from the original,
-        subselect the edges of a given graph.
-        """
-        # Check if embedding edges are different from interaction edges
         select_cutoff = None if np.isclose(cutoff, cutoff_orig) else cutoff
         if max_neighbors == max_neighbors_orig:
             select_neighbors = None
@@ -924,10 +693,8 @@ class GemNetOC(nn.Module, GraphModelMixin):
         )
 
     def get_graphs_and_indices(self, data):
-        """ "Generate embedding and interaction graphs and indices."""
         num_atoms = data.atomic_numbers.size(0)
 
-        # Atom interaction graph is always the largest
         if (
             self.atom_edge_interaction
             or self.edge_atom_interaction
@@ -982,7 +749,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
                     self.max_neighbors,
                 )
 
-            # Only use quadruplets for certain tags
             self.qint_tags = self.qint_tags.to(qint_graph["edge_index"].device)
             tags_s = data.tags[qint_graph["edge_index"][0]]
             tags_t = data.tags[qint_graph["edge_index"][1]]
@@ -997,12 +763,10 @@ class GemNetOC(nn.Module, GraphModelMixin):
         else:
             qint_graph = {}
 
-        # Symmetrize edges for swapping in symmetric message passing
         main_graph, id_swap = self.symmetrize_edges(main_graph, data.batch)
 
         trip_idx_e2e = get_triplets(main_graph, num_atoms=num_atoms)
 
-        # Additional indices for quadruplets
         if self.quad_interaction:
             quad_idx = get_quadruplets(
                 main_graph,
@@ -1028,14 +792,12 @@ class GemNetOC(nn.Module, GraphModelMixin):
                 num_atoms=num_atoms,
                 return_agg_idx=True,
             )
-            # a2ee2a_graph['edge_index'][1] has to be sorted for this
             a2ee2a_graph["target_neighbor_idx"] = get_inner_idx(
                 a2ee2a_graph["edge_index"][1], dim_size=num_atoms
             )
         else:
             trip_idx_e2a = {}
         if self.atom_interaction:
-            # a2a_graph['edge_index'][1] has to be sorted for this
             a2a_graph["target_neighbor_idx"] = get_inner_idx(
                 a2a_graph["edge_index"][1], dim_size=num_atoms
             )
@@ -1064,10 +826,8 @@ class GemNetOC(nn.Module, GraphModelMixin):
         quad_idx,
         num_atoms,
     ):
-        """Calculate and transform basis functions."""
         basis_rad_main_raw = self.radial_basis(main_graph["distance"])
 
-        # Calculate triplet angles
         cosφ_cab = inner_product_clamped(
             main_graph["vector"][trip_idx_e2e["out"]],
             main_graph["vector"][trip_idx_e2e["in"]],
@@ -1077,7 +837,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
         )
 
         if self.quad_interaction:
-            # Calculate quadruplet angles
             cosφ_cab_q, cosφ_abd, angle_cabd = self.calculate_quad_angles(
                 main_graph["vector"],
                 qint_graph["vector"],
@@ -1112,7 +871,6 @@ class GemNetOC(nn.Module, GraphModelMixin):
         if self.atom_interaction:
             basis_rad_a2a_raw = self.radial_basis_aint(a2a_graph["distance"])
 
-        # Shared Down Projections
         bases_qint = {}
         if self.quad_interaction:
             bases_qint["rad"] = self.mlp_rbf_qint(basis_rad_main_raw)
@@ -1226,18 +984,13 @@ class GemNetOC(nn.Module, GraphModelMixin):
             num_atoms=num_atoms,
         )
 
-        # Embedding block
         h = self.atom_emb(atomic_numbers)
-        # (nAtoms, emb_size_atom)
         m = self.edge_emb(h, basis_rad_raw, main_graph["edge_index"])
-        # (nEdges, emb_size_edge)
 
         x_E, x_F = self.out_blocks[0](h, m, basis_output, idx_t)
-        # (nAtoms, emb_size_atom), (nEdges, emb_size_edge)
         xs_E, xs_F = [x_E], [x_F]
 
         for i in range(self.num_blocks):
-            # Interaction block
             h, m = self.int_blocks[i](
                 h=h,
                 m=m,
@@ -1255,14 +1008,12 @@ class GemNetOC(nn.Module, GraphModelMixin):
                 trip_idx_a2e=trip_idx_a2e,
                 trip_idx_e2a=trip_idx_e2a,
                 quad_idx=quad_idx,
-            )  # (nAtoms, emb_size_atom), (nEdges, emb_size_edge)
+            )
 
             x_E, x_F = self.out_blocks[i + 1](h, m, basis_output, idx_t)
-            # (nAtoms, emb_size_atom), (nEdges, emb_size_edge)
             xs_E.append(x_E)
             xs_F.append(x_F)
 
-        # Global output block for final predictions
         x_E = self.out_mlp_E(torch.cat(xs_E, dim=-1))
         if self.direct_forces:
             x_F = self.out_mlp_F(torch.cat(xs_F, dim=-1))
@@ -1275,17 +1026,17 @@ class GemNetOC(nn.Module, GraphModelMixin):
         if self.extensive:
             E_t = scatter_det(
                 E_t, batch, dim=0, dim_size=nMolecules, reduce="add"
-            )  # (nMolecules, 1)
+            )
         else:
             E_t = scatter_det(
                 E_t, batch, dim=0, dim_size=nMolecules, reduce="mean"
-            )  # (nMolecules, 1)
+            )
 
-        E_t = E_t.squeeze(1)  # (num_molecules)
+        E_t = E_t.squeeze(1)
         outputs = {"energy": E_t}
         if self.regress_forces:
             if self.direct_forces:
-                if self.forces_coupled:  # enforce F_st = F_ts
+                if self.forces_coupled:
                     nEdges = idx_t.shape[0]
                     id_undir = repeat_blocks(
                         main_graph["num_neighbors"] // 2,
@@ -1298,23 +1049,21 @@ class GemNetOC(nn.Module, GraphModelMixin):
                         dim=0,
                         dim_size=int(nEdges / 2),
                         reduce="mean",
-                    )  # (nEdges/2, 1)
-                    F_st = F_st[id_undir]  # (nEdges, 1)
+                    )
+                    F_st = F_st[id_undir]
 
-                # map forces in edge directions
                 F_st_vec = F_st[:, :, None] * main_graph["vector"][:, None, :]
-                # (nEdges, 1, 3)
                 F_t = scatter_det(
                     F_st_vec,
                     idx_t,
                     dim=0,
                     dim_size=num_atoms,
                     reduce="add",
-                )  # (nAtoms, 1, 3)
+                )
             else:
                 F_t = self.force_scaler.calc_forces_and_update(E_t, pos)
 
-            F_t = F_t.squeeze(1)  # (num_atoms, 3)
+            F_t = F_t.squeeze(1)
 
             outputs["forces"] = F_t
 
@@ -1370,18 +1119,13 @@ class GemNetOCBackbone(GemNetOC, BackboneInterface):
             num_atoms=num_atoms,
         )
 
-        # Embedding block
         h = self.atom_emb(atomic_numbers)
-        # (nAtoms, emb_size_atom)
         m = self.edge_emb(h, basis_rad_raw, main_graph["edge_index"])
-        # (nEdges, emb_size_edge)
 
         x_E, x_F = self.out_blocks[0](h, m, basis_output, idx_t)
-        # (nAtoms, emb_size_atom), (nEdges, emb_size_edge)
         xs_E, xs_F = [x_E], [x_F]
 
         for i in range(self.num_blocks):
-            # Interaction block
             h, m = self.int_blocks[i](
                 h=h,
                 m=m,
@@ -1399,10 +1143,9 @@ class GemNetOCBackbone(GemNetOC, BackboneInterface):
                 trip_idx_a2e=trip_idx_a2e,
                 trip_idx_e2a=trip_idx_e2a,
                 quad_idx=quad_idx,
-            )  # (nAtoms, emb_size_atom), (nEdges, emb_size_edge)
+            )
 
             x_E, x_F = self.out_blocks[i + 1](h, m, basis_output, idx_t)
-            # (nAtoms, emb_size_atom), (nEdges, emb_size_edge)
             xs_E.append(x_E)
             xs_F.append(x_F)
 
@@ -1462,7 +1205,6 @@ class GemNetOCEnergyAndGradForceHead(nn.Module, HeadInterface):
     def forward(
         self, data: Batch, emb: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        # Global output block for final predictions
         x_E = self.out_mlp_E(torch.cat(emb["xs_E"], dim=-1))
         with torch.autocast("cuda", enabled=False):
             E_t = self.out_energy(x_E.float())
@@ -1471,13 +1213,13 @@ class GemNetOCEnergyAndGradForceHead(nn.Module, HeadInterface):
         if self.extensive:
             E_t = scatter_det(
                 E_t, data.batch, dim=0, dim_size=nMolecules, reduce="add"
-            )  # (nMolecules, 1)
+            )
         else:
             E_t = scatter_det(
                 E_t, data.batch, dim=0, dim_size=nMolecules, reduce="mean"
-            )  # (nMolecules, 1)
+            )
 
-        outputs = {"energy": E_t.squeeze(1)}  # (num_molecules)
+        outputs = {"energy": E_t.squeeze(1)}
 
         if self.regress_forces and not self.direct_forces:
             F_t = self.force_scaler.calc_forces_and_update(outputs["energy"], data.pos)
@@ -1533,7 +1275,7 @@ class GemNetOCForceHead(nn.Module, HeadInterface):
                 x_F = self.out_mlp_F(torch.cat(emb["xs_F"], dim=-1).float())
                 F_st = self.out_forces(x_F)
 
-            if self.forces_coupled:  # enforce F_st = F_ts
+            if self.forces_coupled:
                 nEdges = emb["edge_idx"].shape[0]
                 id_undir = repeat_blocks(
                     emb["num_neighbors"] // 2,
@@ -1546,18 +1288,16 @@ class GemNetOCForceHead(nn.Module, HeadInterface):
                     dim=0,
                     dim_size=int(nEdges / 2),
                     reduce="mean",
-                )  # (nEdges/2, 1)
-                F_st = F_st[id_undir]  # (nEdges, 1)
+                )
+                F_st = F_st[id_undir]
 
-            # map forces in edge directions
             F_st_vec = F_st[:, :, None] * emb["edge_vec"][:, None, :]
-            # (nEdges, 1, 3)
             F_t = scatter_det(
                 F_st_vec,
                 emb["edge_idx"],
                 dim=0,
                 dim_size=data.atomic_numbers.long().shape[0],
                 reduce="add",
-            )  # (nAtoms, 1, 3)
-            return {"forces": F_t.squeeze(1)}  # (num_atoms, 3)
+            )
+            return {"forces": F_t.squeeze(1)}
         return {}

@@ -22,7 +22,6 @@ class CosineLRLambda:
         self.lr_min_factor = lr_min_factor
 
     def __call__(self, current_step: int) -> float:
-        # `warmup_epochs` is already multiplied with the num of iterations
         if current_step <= self.warmup_epochs:
             alpha = current_step / float(self.warmup_epochs)
             return self.lr_warmup_factor * (1.0 - alpha) + alpha
@@ -35,19 +34,6 @@ class CosineLRLambda:
 
 
 class LRScheduler:
-    """
-    Learning rate scheduler class for torch.optim learning rate schedulers
-
-    Notes:
-        If no learning rate scheduler is specified in the config the default
-        scheduler is warmup_lr_lambda (fairchem.core.common.utils) not no scheduler,
-        this is for backward-compatibility reasons. To run without a lr scheduler
-        specify scheduler: "Null" in the optim section of the config.
-
-    Args:
-        optimizer (obj): torch optim object
-        config (dict): Optim dict from the input config
-    """
 
     def __init__(self, optimizer, config) -> None:
         self.optimizer = optimizer
@@ -77,7 +63,6 @@ class LRScheduler:
             self.scheduler.step()
 
     def filter_kwargs(self, config):
-        # adapted from https://stackoverflow.com/questions/26515595/
         sig = inspect.signature(self.scheduler)
         filter_keys = [
             param.name

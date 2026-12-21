@@ -1,19 +1,3 @@
-# EM-Fusion 训练配置 —— 金属合金子集 v2（先重建、后筛近邻）
-#
-# 与 v1 的唯一区别是筛选顺序：三条与几何无关的规则（元素/晶面/吸附物）先施加，
-# 之后用初始结构重建第三段，再在重建后的文本上判定「近邻非空」。
-# v1 是先用弛豫版文本筛近邻、再重建，导致入选与否取决于「弛豫后是否脱附」，
-# 相当于把标签信息编进了样本选择：v1 训练集 12,912 条、mean y = −2.074 eV，
-# v2 训练集 18,698 条、mean y = −1.656 eV（全量 460k 为 −1.526 eV）。
-#
-# 规模：train 18,698 / val_id 999 / val_ood_ads 1,061 / val_ood_cat 986 / val_ood_both 758
-# 数据说明见 data/subset/metal_lowidx_v2/REPORT.txt
-#
-# 权重策略：几何主干只从 OC20 S2EF 预训练权重 eq2_31M_ec4_allmd.pt 出发（不加载任何
-#   在 100k/460k 上训过的 ckpt），MatBERT 读本地预训练 bin，全参数可训练地在新子集上微调。
-#   若后续要与 v70/v71 对比，可按注释改回 backbone_init + 冻结主干。
-#
-# CUDA_VISIBLE_DEVICES=6,7 python scripts/train.py --config configs/em_fusion_metal_lowidx_v2.yaml
 
 seed: 42
 run_name: "em_fusion_metal_lowidx_v2"
@@ -22,12 +6,10 @@ use_wandb: false
 wandb_project: "em-fusion-oc20"
 
 data:
-  # 几何复用 460k 全量 LMDB：数据集按 sid→idx 取图，子集无需另建 LMDB。
   train_lmdb:          "data/460k/data.lmdb"
   train_text_parquet:  "data/subset/metal_lowidx_v2/train.parquet"
   max_text_len:        64
   num_workers:         4
-  # 100k 实验显示 Fusion 会把分子名当残差查表键，掩码后文本只能用晶面/位点。
   mask_adsorbate:      true
 
   val_sets:
@@ -47,23 +29,16 @@ data:
 model:
   use_text_branch:  true
   text_only:        false
-  # true：读 MatBERT 的 pytorch_model.bin（438 MB），并让 eq_checkpoint 作为几何主干起点
   load_pretrained:  true
   matbert_name:     "matBert/matbert-base-uncased"
   eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
-  # 不使用 backbone_init：几何主干只从 OC20 S2EF 预训练权重出发，
-  # 不引入任何在 100k/460k 上训过的主干（换成自己的 ckpt 时再打开注释）。
-  # backbone_init:  "checkpoints/geo_ft_full_pred/best.ckpt"
   fused_dim:        256
   num_attn_heads:   8
   dropout:          0.1
   geo_pool_mode:    "multi"
   geo_max_degree:   2
-  # 全参数可训练：主干 31M（OC20 预训练起点）+ MatBERT 110M + 融合层 + 能量头
   freeze_equiformer:   false
   freeze_energy_block: false
-  # num_unfrozen_blocks 只在 freeze_equiformer: partial 时生效，全解冻下无作用
-  # num_unfrozen_blocks: 2
   fusion_type:      "xattn"
   use_token_fusion: true
   use_gate:         true
@@ -72,11 +47,9 @@ model:
   use_residual_fusion: true
   text_dropout:     0.3
   ebase_calib:      "checkpoints/ebase_calibration.json"
-  # v70/v71 都是 true（默认值）；false 会退化为直接回归，参数化不同、指标不可比
   use_ebase:        true
 
 training:
-  # 18.7k / (batch 4 × 2 卡 × accum 16) ≈ 146 步/轮，30 轮约 4.4k 步
   max_epochs:    30
   batch_size:    4
   num_gpus:      2
@@ -89,7 +62,6 @@ training:
   grad_clip:     1.0
   grad_accum:    16
   min_epochs:            12
-  # 验证集 758–1,061 条，单轮指标噪声约 ±0.03 eV，patience 给足避免早停抖动
   early_stop_patience:   12
   geo_aux_lambda: 1.0
   huber_delta:   1.0

@@ -1,9 +1,3 @@
-# CatBERTa：预训练 roberta-base 微调，只读文本预测 y_relaxed。
-# 不加载论文放出的已微调权重。头、损失和学习率分组与官方 config/ft_config.yaml 一致。
-# 文本很短，按 batch 补齐到本 batch 最长，截断上限 512，不把每条都补到 512。
-# 有效 batch = 8 × 2 × 1 = 16，与论文单卡 batch 16 相同。
-#
-# CUDA_VISIBLE_DEVICES=0,1 python others/CatBERTa/train.py
 
 seed: 42
 run_name: catberta_is2re_460k

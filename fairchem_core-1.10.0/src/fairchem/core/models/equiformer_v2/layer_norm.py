@@ -1,10 +1,3 @@
-"""
-1. Normalize features of shape (N, sphere_basis, C),
-with sphere_basis = (lmax + 1) ** 2.
-
-2. The difference from `layer_norm.py` is that all type-L vectors have
-the same number of channels and input features are of shape (N, sphere_basis, C).
-"""
 
 from __future__ import annotations
 
@@ -74,9 +67,6 @@ class EquivariantLayerNormArray(nn.Module):
 
     @torch.autocast("cuda", enabled=False)
     def forward(self, node_input):
-        """
-        Assume input is of shape [N, sphere_basis, C]
-        """
 
         out = []
 
@@ -86,25 +76,22 @@ class EquivariantLayerNormArray(nn.Module):
 
             feature = node_input.narrow(1, start_idx, length)
 
-            # For scalars, first compute and subtract the mean
             if lval == 0:
                 feature_mean = torch.mean(feature, dim=2, keepdim=True)
                 feature = feature - feature_mean
 
-            # Then compute the rescaling factor (norm of each feature vector)
-            # Rescaling of the norms themselves based on the option "normalization"
             if self.normalization == "norm":
-                feature_norm = feature.pow(2).sum(dim=1, keepdim=True)  # [N, 1, C]
+                feature_norm = feature.pow(2).sum(dim=1, keepdim=True)
             elif self.normalization == "component":
-                feature_norm = feature.pow(2).mean(dim=1, keepdim=True)  # [N, 1, C]
+                feature_norm = feature.pow(2).mean(dim=1, keepdim=True)
 
-            feature_norm = torch.mean(feature_norm, dim=2, keepdim=True)  # [N, 1, 1]
+            feature_norm = torch.mean(feature_norm, dim=2, keepdim=True)
             feature_norm = (feature_norm + self.eps).pow(-0.5)
 
             if self.affine:
-                weight = self.affine_weight.narrow(0, lval, 1)  # [1, C]
-                weight = weight.view(1, 1, -1)  # [1, 1, C]
-                feature_norm = feature_norm * weight  # [N, 1, C]
+                weight = self.affine_weight.narrow(0, lval, 1)
+                weight = weight.view(1, 1, -1)
+                feature_norm = feature_norm * weight
 
             feature = feature * feature_norm
 
@@ -119,11 +106,6 @@ class EquivariantLayerNormArray(nn.Module):
 
 
 class EquivariantLayerNormArraySphericalHarmonics(nn.Module):
-    """
-    1. Normalize over L = 0.
-    2. Normalize across all m components from degrees L > 0.
-    3. Do not normalize separately for different L (L > 0).
-    """
 
     def __init__(
         self,
@@ -142,12 +124,10 @@ class EquivariantLayerNormArraySphericalHarmonics(nn.Module):
         self.affine = affine
         self.std_balance_degrees = std_balance_degrees
 
-        # for L = 0
         self.norm_l0 = torch.nn.LayerNorm(
             self.num_channels, eps=self.eps, elementwise_affine=self.affine
         )
 
-        # for L > 0
         if self.affine:
             self.affine_weight = nn.Parameter(torch.ones(self.lmax, self.num_channels))
         else:
@@ -174,50 +154,43 @@ class EquivariantLayerNormArraySphericalHarmonics(nn.Module):
 
     @torch.autocast("cuda", enabled=False)
     def forward(self, node_input):
-        """
-        Assume input is of shape [N, sphere_basis, C]
-        """
 
         out = []
 
-        # for L = 0
         feature = node_input.narrow(1, 0, 1)
         feature = self.norm_l0(feature)
         out.append(feature)
 
-        # for L > 0
         if self.lmax > 0:
             num_m_components = (self.lmax + 1) ** 2
             feature = node_input.narrow(1, 1, num_m_components - 1)
 
-            # Then compute the rescaling factor (norm of each feature vector)
-            # Rescaling of the norms themselves based on the option "normalization"
             if self.normalization == "norm":
-                feature_norm = feature.pow(2).sum(dim=1, keepdim=True)  # [N, 1, C]
+                feature_norm = feature.pow(2).sum(dim=1, keepdim=True)
             elif self.normalization == "component":
                 if self.std_balance_degrees:
                     feature_norm = feature.pow(
                         2
-                    )  # [N, (L_max + 1)**2 - 1, C], without L = 0
+                    )
                     feature_norm = torch.einsum(
                         "nic, ia -> nac",
                         feature_norm,
                         self.balance_degree_weight,
-                    )  # [N, 1, C]
+                    )
                 else:
-                    feature_norm = feature.pow(2).mean(dim=1, keepdim=True)  # [N, 1, C]
+                    feature_norm = feature.pow(2).mean(dim=1, keepdim=True)
 
-            feature_norm = torch.mean(feature_norm, dim=2, keepdim=True)  # [N, 1, 1]
+            feature_norm = torch.mean(feature_norm, dim=2, keepdim=True)
             feature_norm = (feature_norm + self.eps).pow(-0.5)
 
             for lval in range(1, self.lmax + 1):
                 start_idx = lval**2
                 length = 2 * lval + 1
-                feature = node_input.narrow(1, start_idx, length)  # [N, (2L + 1), C]
+                feature = node_input.narrow(1, start_idx, length)
                 if self.affine:
-                    weight = self.affine_weight.narrow(0, (lval - 1), 1)  # [1, C]
-                    weight = weight.view(1, 1, -1)  # [1, 1, C]
-                    feature_scale = feature_norm * weight  # [N, 1, C]
+                    weight = self.affine_weight.narrow(0, (lval - 1), 1)
+                    weight = weight.view(1, 1, -1)
+                    feature_scale = feature_norm * weight
                 else:
                     feature_scale = feature_norm
                 feature = feature * feature_scale
@@ -227,9 +200,6 @@ class EquivariantLayerNormArraySphericalHarmonics(nn.Module):
 
 
 class EquivariantRMSNormArraySphericalHarmonics(nn.Module):
-    """
-    1. Normalize across all m components from degrees L >= 0.
-    """
 
     def __init__(
         self,
@@ -246,7 +216,6 @@ class EquivariantRMSNormArraySphericalHarmonics(nn.Module):
         self.eps = eps
         self.affine = affine
 
-        # for L >= 0
         if self.affine:
             self.affine_weight = nn.Parameter(
                 torch.ones((self.lmax + 1), self.num_channels)
@@ -262,30 +231,26 @@ class EquivariantRMSNormArraySphericalHarmonics(nn.Module):
 
     @torch.autocast("cuda", enabled=False)
     def forward(self, node_input):
-        """
-        Assume input is of shape [N, sphere_basis, C]
-        """
 
         out = []
 
-        # for L >= 0
         feature = node_input
         if self.normalization == "norm":
-            feature_norm = feature.pow(2).sum(dim=1, keepdim=True)  # [N, 1, C]
+            feature_norm = feature.pow(2).sum(dim=1, keepdim=True)
         elif self.normalization == "component":
-            feature_norm = feature.pow(2).mean(dim=1, keepdim=True)  # [N, 1, C]
+            feature_norm = feature.pow(2).mean(dim=1, keepdim=True)
 
-        feature_norm = torch.mean(feature_norm, dim=2, keepdim=True)  # [N, 1, 1]
+        feature_norm = torch.mean(feature_norm, dim=2, keepdim=True)
         feature_norm = (feature_norm + self.eps).pow(-0.5)
 
         for lval in range(self.lmax + 1):
             start_idx = lval**2
             length = 2 * lval + 1
-            feature = node_input.narrow(1, start_idx, length)  # [N, (2L + 1), C]
+            feature = node_input.narrow(1, start_idx, length)
             if self.affine:
-                weight = self.affine_weight.narrow(0, lval, 1)  # [1, C]
-                weight = weight.view(1, 1, -1)  # [1, 1, C]
-                feature_scale = feature_norm * weight  # [N, 1, C]
+                weight = self.affine_weight.narrow(0, lval, 1)
+                weight = weight.view(1, 1, -1)
+                feature_scale = feature_norm * weight
             else:
                 feature_scale = feature_norm
             feature = feature * feature_scale
@@ -295,10 +260,6 @@ class EquivariantRMSNormArraySphericalHarmonics(nn.Module):
 
 
 class EquivariantRMSNormArraySphericalHarmonicsV2(nn.Module):
-    """
-    1. Normalize across all m components from degrees L >= 0.
-    2. Expand weights and multiply with normalized feature to prevent slicing and concatenation.
-    """
 
     def __init__(
         self,
@@ -319,7 +280,6 @@ class EquivariantRMSNormArraySphericalHarmonicsV2(nn.Module):
         self.centering = centering
         self.std_balance_degrees = std_balance_degrees
 
-        # for L >= 0
         if self.affine:
             self.affine_weight = nn.Parameter(
                 torch.ones((self.lmax + 1), self.num_channels)
@@ -356,44 +316,40 @@ class EquivariantRMSNormArraySphericalHarmonicsV2(nn.Module):
 
     @torch.autocast("cuda", enabled=False)
     def forward(self, node_input):
-        """
-        Assume input is of shape [N, sphere_basis, C]
-        """
 
         feature = node_input
 
         if self.centering:
             feature_l0 = feature.narrow(1, 0, 1)
-            feature_l0_mean = feature_l0.mean(dim=2, keepdim=True)  # [N, 1, 1]
+            feature_l0_mean = feature_l0.mean(dim=2, keepdim=True)
             feature_l0 = feature_l0 - feature_l0_mean
             feature = torch.cat(
                 (feature_l0, feature.narrow(1, 1, feature.shape[1] - 1)), dim=1
             )
 
-        # for L >= 0
         if self.normalization == "norm":
             assert not self.std_balance_degrees
-            feature_norm = feature.pow(2).sum(dim=1, keepdim=True)  # [N, 1, C]
+            feature_norm = feature.pow(2).sum(dim=1, keepdim=True)
         elif self.normalization == "component":
             if self.std_balance_degrees:
-                feature_norm = feature.pow(2)  # [N, (L_max + 1)**2, C]
+                feature_norm = feature.pow(2)
                 feature_norm = torch.einsum(
                     "nic, ia -> nac", feature_norm, self.balance_degree_weight
-                )  # [N, 1, C]
+                )
             else:
-                feature_norm = feature.pow(2).mean(dim=1, keepdim=True)  # [N, 1, C]
+                feature_norm = feature.pow(2).mean(dim=1, keepdim=True)
 
-        feature_norm = torch.mean(feature_norm, dim=2, keepdim=True)  # [N, 1, 1]
+        feature_norm = torch.mean(feature_norm, dim=2, keepdim=True)
         feature_norm = (feature_norm + self.eps).pow(-0.5)
 
         if self.affine:
             weight = self.affine_weight.view(
                 1, (self.lmax + 1), self.num_channels
-            )  # [1, L_max + 1, C]
+            )
             weight = torch.index_select(
                 weight, dim=1, index=self.expand_index
-            )  # [1, (L_max + 1)**2, C]
-            feature_norm = feature_norm * weight  # [N, (L_max + 1)**2, C]
+            )
+            feature_norm = feature_norm * weight
 
         out = feature * feature_norm
 
@@ -406,10 +362,6 @@ class EquivariantRMSNormArraySphericalHarmonicsV2(nn.Module):
 
 
 class EquivariantDegreeLayerScale(nn.Module):
-    """
-    1. Similar to Layer Scale used in CaiT (Going Deeper With Image Transformers (ICCV'21)), we scale the output of both attention and FFN.
-    2. For degree L > 0, we scale down the square root of 2 * L, which is to emulate halving the number of channels when using higher L.
-    """
 
     def __init__(self, lmax: int, num_channels: int, scale_factor: float = 2.0) -> None:
         super().__init__()
@@ -434,5 +386,5 @@ class EquivariantDegreeLayerScale(nn.Module):
     def forward(self, node_input):
         weight = torch.index_select(
             self.affine_weight, dim=1, index=self.expand_index
-        )  # [1, (L_max + 1)**2, C]
-        return node_input * weight  # [N, (L_max + 1)**2, C]
+        )
+        return node_input * weight

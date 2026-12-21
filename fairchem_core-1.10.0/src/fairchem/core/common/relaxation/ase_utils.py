@@ -1,14 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-
-
-
-Utilities to interface OCP models/trainers with the Atomic Simulation
-Environment (ASE)
-"""
 
 from __future__ import annotations
 
@@ -40,7 +29,6 @@ if TYPE_CHECKING:
     from torch_geometric.data import Batch
 
 
-# system level model predictions have different shapes than expected by ASE
 ASE_PROP_RESHAPE = MappingProxyType(
     {"stress": (-1, 3, 3), "dielectric_tensor": (-1, 3, 3)}
 )
@@ -52,18 +40,6 @@ def batch_to_atoms(
     wrap_pos: bool = True,
     eps: float = 1e-7,
 ) -> list[Atoms]:
-    """Convert a data batch to ase Atoms
-
-    Args:
-        batch: data batch
-        results: dictionary with predicted result tensors that will be added to a SinglePointCalculator. If no results
-            are given no calculator will be added to the atoms objects.
-        wrap_pos: wrap positions back into the cell.
-        eps: Small number to prevent slightly negative coordinates from being wrapped.
-
-    Returns:
-        list of Atoms
-    """
     n_systems = batch.natoms.shape[0]
     natoms = batch.natoms.tolist()
     numbers = torch.split(batch.atomic_numbers, natoms)
@@ -85,7 +61,6 @@ def batch_to_atoms(
         pos = positions[idx].cpu().detach().numpy()
         cell = cells[idx].cpu().detach().numpy()
 
-        # TODO take pbc from data
         if wrap_pos:
             pos = wrap_positions(pos, cell, pbc=[True, True, True], eps=eps)
 
@@ -110,7 +85,6 @@ def batch_to_atoms(
 
 
 class OCPCalculator(Calculator):
-    """ASE based calculator using an OCP model"""
 
     _reshaped_props = ASE_PROP_RESHAPE
 
@@ -126,31 +100,6 @@ class OCPCalculator(Calculator):
         only_output: list[str] | None = None,
         disable_amp: bool = True,
     ) -> None:
-        """
-        OCP-ASE Calculator
-
-        Args:
-            config_yml (str):
-                Path to yaml config or could be a dictionary.
-            checkpoint_path (str):
-                Path to trained checkpoint.
-            model_name (str):
-                Model name to use. Pretrained model checkpoint will be
-                downloaded if not found in your local_cache.
-            local_cache (str):
-                Directory to save pretrained model checkpoints.
-            trainer (str):
-                OCP trainer to be used. "forces" for S2EF, "energy" for IS2RE.
-            cpu (bool):
-                Whether to load and run the model on CPU. Set `False` for GPU.
-            seed (int):
-                Seed in the calculator to ensure reproducibility among instantiations
-            only_output (list):
-                A list of outputs to use from the model, rather than relying on the underlying task
-            disable_amp (bool):
-                Disable AMP in the calculator; AMP on is great for training, but often leads to headaches
-                during inference.
-        """
         setup_imports()
         setup_logging()
         super().__init__()
@@ -170,7 +119,6 @@ class OCPCalculator(Calculator):
 
         checkpoint_path = Path(checkpoint_path)
 
-        # Either the config path or the checkpoint path needs to be provided
         assert config_yml or checkpoint_path is not None
 
         checkpoint = None
@@ -190,13 +138,11 @@ class OCPCalculator(Calculator):
             else:
                 config = config_yml
 
-            # Only keeps the train data that might have normalizer values
             if isinstance(config["dataset"], list):
                 config["dataset"] = config["dataset"][0]
             elif isinstance(config["dataset"], dict):
                 config["dataset"] = config["dataset"].get("train", None)
         else:
-            # Loads the config from the checkpoint directly (always on CPU).
             checkpoint = torch.load(checkpoint_path, map_location=torch.device("cpu"))
             config = checkpoint["config"]
 
@@ -209,18 +155,14 @@ class OCPCalculator(Calculator):
             config["model_attributes"]["name"] = config.pop("model")
             config["model"] = config["model_attributes"]
 
-        # Calculate the edge indices on the fly
         config["model"]["otf_graph"] = True
 
-        ### backwards compatability with OCP v<2.0
         config = update_config(config)
 
         self.config = copy.deepcopy(config)
         self.config["checkpoint"] = str(checkpoint_path)
         del config["dataset"]["src"]
 
-        # some models that are published have configs that include tasks
-        # which are not output by the model
         if only_output is not None:
             assert isinstance(
                 only_output, list
@@ -276,15 +218,6 @@ class OCPCalculator(Calculator):
     def load_checkpoint(
         self, checkpoint_path: str, checkpoint: dict | None = None
     ) -> None:
-        """
-        Load existing trained model
-
-        Args:
-            checkpoint_path: string
-                Path to trained model
-            checkpoint: dict
-                A pretrained checkpoint dict
-        """
         try:
             self.trainer.load_checkpoint(
                 checkpoint_path, checkpoint, inference_only=True
@@ -293,7 +226,6 @@ class OCPCalculator(Calculator):
             logging.warning("Unable to load checkpoint!")
 
     def calculate(self, atoms: Atoms | Batch, properties, system_changes) -> None:
-        """Calculate implemented properties for a single Atoms object or a Batch of them."""
         super().calculate(atoms, properties, system_changes)
         if isinstance(atoms, Atoms):
             data_object = self.a2g.convert(atoms)

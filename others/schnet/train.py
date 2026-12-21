@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""随机初始化 SchNet，初始结构预测 y_relaxed。
-
-CUDA_VISIBLE_DEVICES=0,1,2,3 python others/schnet/train.py
-"""
 
 from __future__ import annotations
 

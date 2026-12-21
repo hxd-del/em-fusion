@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -25,9 +19,6 @@ def scatter_sum(
     out: torch.Tensor | None = None,
     dim_size: int | None = None,
 ) -> torch.Tensor:
-    """
-    Clone of torch_scatter.scatter_sum but without in-place operations
-    """
     index = broadcast(index, src, dim)
     if out is None:
         size = list(src.size())
@@ -45,20 +36,6 @@ def scatter_sum(
 
 
 class AtomUpdateBlock(torch.nn.Module):
-    """
-    Aggregate the message embeddings of the atoms
-
-    Parameters
-    ----------
-        emb_size_atom: int
-            Embedding size of the atoms.
-        emb_size_atom: int
-            Embedding size of the edges.
-        nHidden: int
-            Number of residual blocks.
-        activation: callable/str
-            Name of the activation function to use in the dense layers.
-    """
 
     def __init__(
         self,
@@ -94,52 +71,23 @@ class AtomUpdateBlock(torch.nn.Module):
         return torch.nn.ModuleList(mlp)
 
     def forward(self, nAtoms: int, m: int, rbf, id_j):
-        """
-        Returns
-        -------
-            h: torch.Tensor, shape=(nAtoms, emb_size_atom)
-                Atom embedding.
-        """
-        mlp_rbf = self.dense_rbf(rbf)  # (nEdges, emb_size_edge)
+        mlp_rbf = self.dense_rbf(rbf)
         x = m * mlp_rbf
 
-        # Graph Parallel: Local node aggregation
         x2 = scatter(x, id_j, dim=0, dim_size=nAtoms, reduce="sum")
 
-        # Graph Parallel: Global node aggregation
         x2 = gp_utils.reduce_from_model_parallel_region(x2)
         x2 = gp_utils.scatter_to_model_parallel_region(x2, dim=0)
 
-        # (nAtoms, emb_size_edge)
         x = self.scale_sum(x2, ref=m)
 
         for layer in self.layers:
-            x = layer(x)  # (nAtoms, emb_size_atom)
+            x = layer(x)
 
         return x
 
 
 class OutputBlock(AtomUpdateBlock):
-    """
-    Combines the atom update block and subsequent final dense layer.
-
-    Parameters
-    ----------
-        emb_size_atom: int
-            Embedding size of the atoms.
-        emb_size_atom: int
-            Embedding size of the edges.
-        nHidden: int
-            Number of residual blocks.
-        num_targets: int
-            Number of targets.
-        activation: str
-            Name of the activation function to use in the dense layers except for the final dense layer.
-        direct_forces: bool
-            If true directly predict forces without taking the gradient of the energy potential.
-        output_init: int
-            Kernel initializer of the final dense layer.
-    """
 
     dense_rbf_F: Dense
     out_forces: Dense
@@ -172,7 +120,7 @@ class OutputBlock(AtomUpdateBlock):
         self.output_init = output_init.lower()
         self.direct_forces = direct_forces
 
-        self.seq_energy = self.layers  # inherited from parent class
+        self.seq_energy = self.layers
         self.out_energy = Dense(emb_size_atom, num_targets, bias=False, activation=None)
 
         if self.direct_forces:
@@ -202,46 +150,32 @@ class OutputBlock(AtomUpdateBlock):
             raise UserWarning(f"Unknown output_init: {self.output_init}")
 
     def forward(self, nAtoms: int, m, rbf, id_j: torch.Tensor):
-        """
-        Returns
-        -------
-            (E, F): tuple
-            - E: torch.Tensor, shape=(nAtoms, num_targets)
-            - F: torch.Tensor, shape=(nEdges, num_targets)
-            Energy and force prediction
-        """
 
-        # -------------------------------------- Energy Prediction -------------------------------------- #
-        rbf_emb_E = self.dense_rbf(rbf)  # (nEdges, emb_size_edge)
+        rbf_emb_E = self.dense_rbf(rbf)
         x = m * rbf_emb_E
 
-        # Graph Parallel: Local Node aggregation
         x_E = scatter(x, id_j, dim=0, dim_size=nAtoms, reduce="sum")
-        # Graph Parallel: Global Node aggregation
         x_E = gp_utils.reduce_from_model_parallel_region(x_E)
         x_E = gp_utils.scatter_to_model_parallel_region(x_E, dim=0)
 
-        # (nAtoms, emb_size_edge)
         x_E = self.scale_sum(x_E, ref=m)
 
         for layer in self.seq_energy:
-            x_E = layer(x_E)  # (nAtoms, emb_size_atom)
+            x_E = layer(x_E)
 
-        x_E = self.out_energy(x_E)  # (nAtoms, num_targets)
+        x_E = self.out_energy(x_E)
 
-        # --------------------------------------- Force Prediction -------------------------------------- #
         if self.direct_forces:
             x_F = m
             for _, layer in enumerate(self.seq_forces):
-                x_F = layer(x_F)  # (nEdges, emb_size_edge)
+                x_F = layer(x_F)
 
-            rbf_emb_F = self.dense_rbf_F(rbf)  # (nEdges, emb_size_edge)
+            rbf_emb_F = self.dense_rbf_F(rbf)
             x_F_rbf = x_F * rbf_emb_F
             x_F = self.scale_rbf_F(x_F_rbf, ref=x_F)
 
-            x_F = self.out_forces(x_F)  # (nEdges, num_targets)
+            x_F = self.out_forces(x_F)
         else:
             x_F = 0
-        # ----------------------------------------------------------------------------------------------- #
 
         return x_E, x_F

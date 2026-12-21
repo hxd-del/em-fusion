@@ -1,6 +1,3 @@
-# 5-epoch smoke test for metrics.csv / loss.svg / mae.svg.
-# Does not overwrite checkpoints/em_fusion_v3.
-# Generated from configs/em_fusion.yaml; do not use as the canonical v3 run.
 
 seed: 42
 run_name: em_fusion_v3_smoke5

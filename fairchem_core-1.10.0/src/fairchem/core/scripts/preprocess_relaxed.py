@@ -1,7 +1,3 @@
-"""
-Creates LMDB files with extracted graph features from provided *.extxyz files
-for the S2EF task.
-"""
 
 from __future__ import annotations
 
@@ -42,7 +38,6 @@ def write_images_to_lmdb(mp_arg) -> None:
 
         sid, _ = os.path.splitext(os.path.basename(sample))
         fid = -1
-        # add atom tags
         data_object.tags = torch.LongTensor(ml_relaxed.get_tags())
         data_object.sid = int(sid)
         data_object.fid = fid
@@ -56,7 +51,6 @@ def write_images_to_lmdb(mp_arg) -> None:
         idx += 1
         pbar.update(1)
 
-    # Save count of objects in lmdb.
     txn = db.begin(write=True)
     txn.put("length".encode("ascii"), pickle.dumps(idx, protocol=-1))
     txn.commit()
@@ -70,7 +64,6 @@ def main(args, split) -> None:
 
     systems_chunked = np.array_split(systems, args.num_workers)
 
-    # Initialize feature extractor.
     a2g = AtomsToGraphs(
         max_neigh=50,
         radius=6,
@@ -81,11 +74,9 @@ def main(args, split) -> None:
         r_edges=True,
     )
 
-    # Create output directory if it doesn't exist.
     out_path = f"{args.out_path}_{split}"
     os.makedirs(out_path, exist_ok=True)
 
-    # Initialize lmdb paths
     db_paths = [
         os.path.join(out_path, "data.%04d.lmdb" % i) for i in range(args.num_workers)
     ]

@@ -1,20 +1,3 @@
-"""
-eval_mxene_cv.py
-----------------
-聚合 5 折交叉验证指标：对每折加载 best.ckpt，在对应 val 集上推理，
-计算 MAE / RMSE / R² / EwT@0.1 / EwT@0.5，输出均值 ± 标准差。
-
-同时保存每折的逐条预测结果（sid, pred, true, error, abs_error）：
-    {output_dir}/fold{k}/predictions.csv      每折单独一份
-    {output_dir}/predictions_all_folds.csv    五折合并（含 fold 列）
-    {output_dir}/metrics_summary.json         每折指标 + 均值±标准差
-
-先跑完 scripts/run_mxene_cv.py。
-
-使用：
-    python scripts/eval_mxene_cv.py
-    python scripts/eval_mxene_cv.py --no-save-pred   # 不写逐条预测
-"""
 
 from __future__ import annotations
 
@@ -36,7 +19,6 @@ from em_fusion.dataset.em_dataset import collate_fn
 
 
 def load_model(config: dict, ckpt_path: str):
-    """构造模型并整包载入 best.ckpt（含训练好的 e_shift 与 res_std）。"""
     model = build_model(config["model"])
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     sd = ckpt["state_dict"] if isinstance(ckpt, dict) and "state_dict" in ckpt else ckpt
@@ -70,7 +52,6 @@ def evaluate(model, lmdb: str, parquet: str, matbert_name: str, max_len: int,
             trues.append(batch["energy"].cpu().numpy())
     pred = np.concatenate(preds)
     true = np.concatenate(trues)
-    # DataLoader 必须 shuffle=False，预测顺序才与 ds.sids 一致
     sids = list(ds.sids)
     if len(sids) != len(pred):
         raise RuntimeError(
@@ -81,7 +62,6 @@ def evaluate(model, lmdb: str, parquet: str, matbert_name: str, max_len: int,
 
 def save_fold_predictions(fold: int, sids: list, pred: np.ndarray, true: np.ndarray,
                           out_path: Path) -> pd.DataFrame:
-    """保存单折逐条预测：sid / pred / true / error / abs_error。"""
     df = pd.DataFrame({
         "sid": [int(s) for s in sids],
         "pred": pred.astype(float),
@@ -142,7 +122,6 @@ def main() -> None:
         print(f"fold{fold}: MAE={m['mae']:.4f}  RMSE={m['rmse']:.4f}  R²={m['r2']:.4f}  "
               f"EwT@0.1={m['ewt@0.1']:.3f}  EwT@0.5={m['ewt@0.5']:.3f}")
 
-        # ---- 保存逐条预测 ----
         if not args.no_save_pred:
             fold_df = save_fold_predictions(
                 fold, sids, pred, true,
@@ -165,7 +144,6 @@ def main() -> None:
     if args.no_save_pred:
         return
 
-    # ---- 五折合并 CSV ----
     if all_pred_dfs:
         merged = pd.concat(all_pred_dfs, ignore_index=True)
         merged = merged[["fold", "sid", "pred", "true", "error", "abs_error"]]
@@ -173,7 +151,6 @@ def main() -> None:
         merged.to_csv(merged_path, index=False)
         print(f"\n[eval] 五折合并预测 -> {merged_path}  ({len(merged)} 条)")
 
-    # ---- 指标汇总 JSON ----
     summary = {
         "n_folds": len(all_metrics),
         "n_samples_total": int(sum(m["n"] for m in all_metrics)),

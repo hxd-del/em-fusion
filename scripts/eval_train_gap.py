@@ -1,25 +1,3 @@
-# -*- coding: utf-8 -*-
-"""
-eval_train_gap.py
------------------
-过拟合核查：对每折 best.ckpt，在其「该折训练集」与「该折验证集」上分别推理，
-比较 train MAE 与 val(out-of-fold) MAE。这是回应「199 条 + 全量微调是否过拟合」
-最直接的证据。
-
-用法（在训练环境、项目根目录下）：
-    python scripts/eval_train_gap.py --config configs/her_mxene_finetune_full.yaml
-    python scripts/eval_train_gap.py --config configs/her_mxene_finetune.yaml
-    python scripts/eval_train_gap.py --config configs/her_mxene_scratch.yaml
-
-输出：
-    {output_dir}/overfit_train_val_gap.json   （逐折 train/val MAE、gap、ratio）
-控制台打印 5 折均值 ± 标准差。
-
-判读参考：
-    val/train MAE ratio  < 1.5  → 仅轻微过拟合（小数据下属正常）
-                          1.5–2.5 → 中等
-                          > 3    → 严重过拟合
-"""
 from __future__ import annotations
 
 import argparse
@@ -60,12 +38,10 @@ def main() -> None:
 
         model = load_model(config, str(ckpt))
 
-        # 训练集（该折 best.ckpt 见过这些样本）
         tr_parquet = f"data/her_mxene/folds/fold{fold}/train.parquet"
         p_tr, t_tr, _ = evaluate(model, lmdb, tr_parquet, matbert, max_len, batch_size, mask_ads)
         m_tr = compute_metrics(p_tr, t_tr)
 
-        # 验证集（out-of-fold，模型没见过）
         va_parquet = f"data/her_mxene/folds/fold{fold}/val.parquet"
         p_va, t_va, _ = evaluate(model, lmdb, va_parquet, matbert, max_len, batch_size, mask_ads)
         m_va = compute_metrics(p_va, t_va)

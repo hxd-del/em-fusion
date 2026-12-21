@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -25,14 +19,6 @@ def fit_norms(
     linref_file: str | Path | None = None,
     linref_target: str = "energy",
 ) -> None:
-    """Fit dataset mean and std using the standard config
-
-    Args:
-        config: config
-        output_path: output path
-        linref_file: path to fitted linear references. IF these are used in training they must be used to compute mean/std
-        linref_target: target using linear references, basically always energy.
-    """
     output_path = Path(output_path).resolve()
     elementrefs = (
         {linref_target: create_element_references(linref_file)}
@@ -41,7 +27,6 @@ def fit_norms(
     )
 
     try:
-        # load the training dataset
         train_dataset = registry.get_dataset_class(
             config["dataset"]["train"].get("format", "lmdb")
         )(config["dataset"]["train"])

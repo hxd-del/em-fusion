@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""CatBERTa 微调：预训练 roberta-base，文本预测 y_relaxed。
-
-不加载论文放出的已微调权重。训练集是 460k 文本。
-
-CUDA_VISIBLE_DEVICES=0,1 python others/CatBERTa/train.py
-"""
 
 from __future__ import annotations
 

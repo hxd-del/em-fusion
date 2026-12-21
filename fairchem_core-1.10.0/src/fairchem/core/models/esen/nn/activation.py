@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -18,7 +12,6 @@ class GateActivation(torch.nn.Module):
         self.mmax = mmax
         self.num_channels = num_channels
 
-        # compute `expand_index` based on `lmax` and `mmax`
         num_components = 0
         for lval in range(1, self.lmax + 1):
             num_m_components = min((2 * lval + 1), (2 * self.mmax + 1))
@@ -33,14 +26,10 @@ class GateActivation(torch.nn.Module):
 
         self.scalar_act = (
             torch.nn.SiLU()
-        )  # SwiGLU(self.num_channels, self.num_channels)  # #
-        self.gate_act = torch.nn.Sigmoid()  # torch.nn.SiLU() # #
+        )
+        self.gate_act = torch.nn.Sigmoid()
 
     def forward(self, gating_scalars, input_tensors):
-        """
-        `gating_scalars`: shape [N, lmax * num_channels]
-        `input_tensors`: shape  [N, (lmax + 1) ** 2, num_channels]
-        """
 
         gating_scalars = self.gate_act(gating_scalars)
         gating_scalars = gating_scalars.reshape(
@@ -60,9 +49,6 @@ class GateActivation(torch.nn.Module):
 
 
 class S2Activation(torch.nn.Module):
-    """
-    Assume we only have one resolution
-    """
 
     def __init__(self, lmax: int, mmax: int, SO3_grid) -> None:
         super().__init__()

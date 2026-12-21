@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -30,18 +24,11 @@ class BaseTask:
         else:
             self.chkpt_path = self.trainer.config["cmd"]["checkpoint_dir"]
 
-        # if the supplied checkpoint exists, then load that, ie: when user specifies the --checkpoint option
-        # OR if the a job was preempted correctly and the submitit checkpoint function was called
-        # (https://github.com/FAIR-Chem/fairchem/blob/main/src/fairchem/core/_cli.py#L44), then we should attempt to
-        # load that checkpoint
         if self.config["checkpoint"] is not None:
             logging.info(
                 f"Attemping to load user specified checkpoint at {self.config['checkpoint']}"
             )
             self.trainer.load_checkpoint(checkpoint_path=self.config["checkpoint"])
-        # if the supplied checkpoint doesn't exist and there exists a previous checkpoint in the checkpoint path, this
-        # means that the previous job didn't terminate "nicely" (due to node failures, crashes etc), then attempt
-        # to load the last found checkpoint
         elif (
             os.path.isfile(self.chkpt_path)
             or (os.path.isdir(self.chkpt_path) and len(os.listdir(self.chkpt_path))) > 0
@@ -97,7 +84,6 @@ class PredictTask(BaseTask):
 @registry.register_task("validate")
 class ValidateTask(BaseTask):
     def run(self) -> None:
-        # Note that the results won't be precise on multi GPUs due to padding of extra images (although the difference should be minor)
         assert (
             self.trainer.val_loader is not None
         ), "Val dataset is required for making predictions"

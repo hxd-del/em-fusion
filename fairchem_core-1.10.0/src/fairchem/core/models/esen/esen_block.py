@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -103,24 +97,19 @@ class Edgewise(torch.nn.Module):
         x_target = x[edge_index[1]]
         x_message = torch.cat((x_source, x_target), dim=2)
 
-        # Rotate the irreps to align with the edge
         x_message = torch.bmm(wigner[:, self.out_mask, :], x_message)
 
-        # SO2 convolution
         x_message, x_0_gating = self.so2_conv_1(x_message, x_edge)
         x_message = self.act(x_0_gating, x_message)
         x_message = self.so2_conv_2(x_message, x_edge)
 
-        # envelope
         if self.use_envelope:
             dist_scaled = edge_distance / self.cutoff
             env = self.envelope(dist_scaled)
             x_message = x_message * env.view(-1, 1, 1)
 
-        # Rotate back the irreps
         x_message = torch.bmm(wigner_inv[:, :, self.out_mask], x_message)
 
-        # Compute the sum of the incoming neighboring messages for each target node
         new_embedding = torch.zeros(
             (x.shape[0],) + x_message.shape[1:],
             dtype=x_message.dtype,
@@ -199,11 +188,8 @@ class GridAtomwise(torch.nn.Module):
         )
 
     def forward(self, x):
-        # Project to grid
         x_grid = self.SO3_grid["lmax_lmax"].to_grid(x, self.lmax, self.lmax)
-        # Perform point-wise operations
         x_grid = self.grid_mlp(x_grid)
-        # Project back to spherical harmonic coefficients
         return self.SO3_grid["lmax_lmax"].from_grid(x_grid, self.lmax, self.lmax)
 
 

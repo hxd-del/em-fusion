@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -16,13 +10,6 @@ import torch
 from torch import distributed as dist
 from torch.distributed.nn.functional import all_reduce
 
-"""
-Functions to support graph parallel training.
-This is based on the Megatron-LM implementation:
-https://github.com/facebookresearch/fairscale/blob/main/fairscale/nn/model_parallel/initialize.py
-"""
-
-########## INITIALIZATION ##########
 
 _GRAPH_PARALLEL_GROUP = None
 _DATA_PARALLEL_GROUP = None
@@ -146,9 +133,6 @@ def get_gp_world_size() -> int:
     return 1 if not initialized() else dist.get_world_size(group=get_gp_group())
 
 
-########## DIST METHODS ##########
-
-
 def pad_tensor(
     tensor: torch.Tensor, dim: int = -1, target_size: int | None = None
 ) -> torch.Tensor:
@@ -233,7 +217,6 @@ def _gather_with_padding(input: torch.Tensor, dim: int = -1) -> torch.Tensor:
     if world_size == 1:
         return input
 
-    # Gather sizes
     size_list = [
         torch.empty(1, device=input.device, dtype=torch.long) for _ in range(world_size)
     ]
@@ -241,7 +224,6 @@ def _gather_with_padding(input: torch.Tensor, dim: int = -1) -> torch.Tensor:
     size_list[rank] = size
     dist.all_gather(size_list, size, group=group)
 
-    # Gather the inputs
     max_size = int(max([size.item() for size in size_list]))
     input = pad_tensor(input, dim, max_size)
     shape = list(input.shape)
@@ -252,9 +234,8 @@ def _gather_with_padding(input: torch.Tensor, dim: int = -1) -> torch.Tensor:
     ]
 
     dist.all_gather(tensor_list, input, group=group)
-    tensor_list[rank] = input  # pop back in our local copy (requires grad)
+    tensor_list[rank] = input
 
-    # Trim and cat
     return torch.cat(
         [tensor.narrow(dim, 0, size) for tensor, size in zip(tensor_list, size_list)],
         dim=dim,
@@ -274,15 +255,13 @@ class CopyToModelParallelRegion(torch.autograd.Function):
 class ReduceFromModelParallelRegion(torch.autograd.Function):
     @staticmethod
     def forward(ctx, input: torch.Tensor) -> torch.Tensor:
-        # return _reduce(ctx, input) # this operates in place
-        return all_reduce(input, group=get_gp_group())  # this operats out of place
+        return all_reduce(input, group=get_gp_group())
 
     @staticmethod
     def backward(ctx, grad_output: torch.Tensor) -> torch.Tensor:
         return grad_output
 
 
-# this returns the values in place
 class ScatterToModelParallelRegion(torch.autograd.Function):
     @staticmethod
     def forward(ctx, input: torch.Tensor, dim: int = -1) -> torch.Tensor:
@@ -319,29 +298,13 @@ class GatherFromModelParallelRegionSumGrad(torch.autograd.Function):
     def backward(ctx, grad_output: torch.Tensor):
         (dim,) = ctx.saved_tensors
         group = get_gp_group()
-        # use dist internal # does not work
-        # reduced_grad_output = grad_output.clone()
-        # dist.all_reduce(
-        #    reduced_grad_output, group=group
-        # )  # This is an inplace operation
-        # grad_output = reduced_grad_output
 
-        # use functional version instead
         grad_output = all_reduce(grad_output, group=group)
 
         result = _split(grad_output, dim.item())
         return result, None
 
 
-# Leave forward untouched but upscale the gradient by a factor of gp_group_size
-# DDP reduces a mean across the loss, if we have gp_group_size=2 and 6 ranks
-# that means we do (a_1+a_2+a_3+b_1+b_2+b_3)/6 in ddp mean. This gets us the
-# correct loss but the grad is wrong by a factor of gp_group_size
-# dL/d_a1 = 1/6 but it should be dL/da = 1/2 (for the equivalanet non GP run
-# with 2 ranks)
-# we coud perform an extra round of all_reduce, but this would increase
-# communication overhead, instead we can just upscsale the gradient only and
-# avoid over head communication
 class ScaleBackwardGrad(torch.autograd.Function):
     @staticmethod
     def forward(ctx, input: torch.Tensor) -> torch.Tensor:

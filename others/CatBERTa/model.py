@@ -1,4 +1,3 @@
-"""CatBERTa：预训练 RoBERTa 的 pooler 输出接一个线性层，预测吸附能。"""
 
 from __future__ import annotations
 
@@ -8,7 +7,6 @@ from transformers import RobertaModel
 
 
 class PoolerRegressor(nn.Module):
-    """官方默认头。pooler 是 <s> 向量经过线性层和 tanh，再映射成一个标量。"""
 
     def __init__(self, backbone: RobertaModel):
         super().__init__()
@@ -26,7 +24,6 @@ class PoolerRegressor(nn.Module):
 
 
 def grouped_llrd(model: nn.Module, init_lr: float, weight_decay: float = 0.01):
-    """论文的分层学习率。底层 1e-6，中层 ×1.75，顶层 ×3.5，pooler 和回归头 ×3.6。"""
     no_decay = ("bias", "LayerNorm.bias", "LayerNorm.weight")
     middle = ("layer.4", "layer.5", "layer.6", "layer.7")
     upper = ("layer.8", "layer.9", "layer.10", "layer.11")

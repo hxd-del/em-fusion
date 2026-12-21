@@ -11,11 +11,6 @@ except ImportError:
     pass
 
 
-# Borrowed from e3nn @ 0.4.0:
-# https://github.com/e3nn/e3nn/blob/0.4.0/e3nn/o3/_wigner.py#L37
-#
-# In 0.5.0, e3nn shifted to torch.matrix_exp which is significantly slower:
-# https://github.com/e3nn/e3nn/blob/0.5.0/e3nn/o3/_wigner.py#L92
 def wigner_D(
     lv: int,
     alpha: torch.Tensor,
@@ -34,17 +29,6 @@ def wigner_D(
 def _z_rot_mat(angle: torch.Tensor, lv: int) -> torch.Tensor:
     M = angle.new_zeros((*angle.shape, 2 * lv + 1, 2 * lv + 1))
 
-    # The following code needs to replaced for a for loop because
-    # torch.export barfs on outer product like operations
-    # ie: torch.outer(frequences, angle) (same as frequencies * angle[..., None])
-    # will place a non-sense Guard on the dimensions of angle when attempting to export setting
-    # angle (edge dimensions) as dynamic. This may be fixed in torch2.4.
-
-    # inds = torch.arange(0, 2 * lv + 1, 1, device=device)
-    # reversed_inds = torch.arange(2 * lv, -1, -1, device=device)
-    # frequencies = torch.arange(lv, -lv - 1, -1, dtype=dtype, device=device)
-    # M[..., inds, reversed_inds] = torch.sin(frequencies * angle[..., None])
-    # M[..., inds, inds] = torch.cos(frequencies * angle[..., None])
 
     inds = list(range(0, 2 * lv + 1, 1))
     reversed_inds = list(range(2 * lv, -1, -1))
@@ -79,14 +63,6 @@ def rotation_to_wigner(
 
 
 class CoefficientMapping(torch.nn.Module):
-    """
-    Helper module for coefficients used to reshape l <--> m and to get coefficients of specific degree or order
-
-    Args:
-        lmax_list (list:int):   List of maximum degree of the spherical harmonics
-        mmax_list (list:int):   List of maximum order of the spherical harmonics
-        use_rotate_inv_rescale (bool):  Whether to pre-compute inverse rotation rescale matrices
-    """
 
     def __init__(
         self,
@@ -99,11 +75,9 @@ class CoefficientMapping(torch.nn.Module):
         self.mmax_list = mmax_list
         self.num_resolutions = len(lmax_list)
 
-        # TODO: remove this for loops here associated with lmax and mmax lists
         assert len(self.lmax_list) == 1
         assert len(self.mmax_list) == 1
 
-        # Compute the degree (l) and order (m) for each entry of the embedding
         l_harmonic = torch.tensor([]).long()
         m_harmonic = torch.tensor([]).long()
         m_complex = torch.tensor([]).long()
@@ -122,7 +96,6 @@ class CoefficientMapping(torch.nn.Module):
             offset = len(l_harmonic)
 
         num_coefficients = len(l_harmonic)
-        # `self.to_m` moves m components from different L to contiguous index
         to_m = torch.zeros([num_coefficients, num_coefficients])
         self.m_size = torch.zeros([max(self.mmax_list) + 1]).long().tolist()
 
@@ -142,7 +115,6 @@ class CoefficientMapping(torch.nn.Module):
 
         to_m = to_m.detach()
 
-        # save tensors and they will be moved to GPU
         self.register_buffer("l_harmonic", l_harmonic)
         self.register_buffer("m_harmonic", m_harmonic)
         self.register_buffer("m_complex", m_complex)
@@ -150,22 +122,15 @@ class CoefficientMapping(torch.nn.Module):
 
         self.pre_compute_coefficient_idx()
 
-    # Return mask containing coefficients of order m (real and imaginary parts)
     def complex_idx(self, m, lmax, m_complex, l_harmonic):
-        """
-        Add `m_complex` and `l_harmonic` to the input arguments
-        since we cannot use `self.m_complex`.
-        """
         if lmax == -1:
             lmax = max(self.lmax_list)
 
         indices = torch.arange(len(l_harmonic))
-        # Real part
         mask_r = torch.bitwise_and(l_harmonic.le(lmax), m_complex.eq(m))
         mask_idx_r = torch.masked_select(indices, mask_r)
 
         mask_idx_i = torch.tensor([]).long()
-        # Imaginary part
         if m != 0:
             mask_i = torch.bitwise_and(l_harmonic.le(lmax), m_complex.eq(-m))
             mask_idx_i = torch.masked_select(indices, mask_i)
@@ -173,9 +138,6 @@ class CoefficientMapping(torch.nn.Module):
         return mask_idx_r, mask_idx_i
 
     def pre_compute_coefficient_idx(self):
-        """
-        Pre-compute the results of `coefficient_idx()` and access them with `prepare_coefficient_idx()`
-        """
         lmax = max(self.lmax_list)
         for l in range(lmax + 1):
             for m in range(lmax + 1):
@@ -185,9 +147,6 @@ class CoefficientMapping(torch.nn.Module):
                 self.register_buffer(f"coefficient_idx_l{l}_m{m}", mask_indices)
 
     def prepare_coefficient_idx(self):
-        """
-        Construct a list of buffers
-        """
         lmax = max(self.lmax_list)
         coefficient_idx_list = []
         for l in range(lmax + 1):
@@ -197,7 +156,6 @@ class CoefficientMapping(torch.nn.Module):
             coefficient_idx_list.append(l_list)
         return coefficient_idx_list
 
-    # Return mask containing coefficients less than or equal to degree (l) and order (m)
     def coefficient_idx(self, lmax: int, mmax: int):
         if lmax > max(self.lmax_list) or mmax > max(self.lmax_list):
             mask = torch.bitwise_and(self.l_harmonic.le(lmax), self.m_harmonic.le(mmax))
@@ -236,13 +194,6 @@ class CoefficientMapping(torch.nn.Module):
 
 
 class SO3_Grid(torch.nn.Module):
-    """
-    Helper functions for grid representation of the irreps
-
-    Args:
-        lmax (int):   Maximum degree of the spherical harmonics
-        mmax (int):   Maximum order of the spherical harmonics
-    """
 
     def __init__(
         self,
@@ -272,11 +223,10 @@ class SO3_Grid(torch.nn.Module):
         to_grid = ToS2Grid(
             self.lmax,
             (self.lat_resolution, self.long_resolution),
-            normalization=normalization,  # normalization="integral",
+            normalization=normalization,
             device=device,
         )
         to_grid_mat = torch.einsum("mbi, am -> bai", to_grid.shb, to_grid.sha).detach()
-        # rescale based on mmax
         if rescale and lmax != mmax:
             for lval in range(lmax + 1):
                 if lval <= mmax:
@@ -294,13 +244,12 @@ class SO3_Grid(torch.nn.Module):
         from_grid = FromS2Grid(
             (self.lat_resolution, self.long_resolution),
             self.lmax,
-            normalization=normalization,  # normalization="integral",
+            normalization=normalization,
             device=device,
         )
         from_grid_mat = torch.einsum(
             "am, mbi -> bai", from_grid.sha, from_grid.shb
         ).detach()
-        # rescale based on mmax
         if rescale and lmax != mmax:
             for lval in range(lmax + 1):
                 if lval <= mmax:
@@ -316,24 +265,19 @@ class SO3_Grid(torch.nn.Module):
             :, :, self.mapping.coefficient_idx(self.lmax, self.mmax)
         ]
 
-        # save tensors and they will be moved to GPU
         self.register_buffer("to_grid_mat", to_grid_mat)
         self.register_buffer("from_grid_mat", from_grid_mat)
 
-    # Compute matrices to transform irreps to grid
     def get_to_grid_mat(self, device=None):
         return self.to_grid_mat
 
-    # Compute matrices to transform grid to irreps
     def get_from_grid_mat(self, device=None):
         return self.from_grid_mat
 
-    # Compute grid from irreps representation
     def to_grid(self, embedding, lmax: int, mmax: int):
         to_grid_mat = self.to_grid_mat[:, :, self.mapping.coefficient_idx(lmax, mmax)]
         return torch.einsum("bai, zic -> zbac", to_grid_mat, embedding)
 
-    # Compute irreps from grid representation
     def from_grid(self, grid, lmax: int, mmax: int):
         from_grid_mat = self.from_grid_mat[
             :, :, self.mapping.coefficient_idx(lmax, mmax)

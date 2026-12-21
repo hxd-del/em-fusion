@@ -1,29 +1,4 @@
 #!/usr/bin/env python3
-"""
-inference.py
-------------
-使用已训练的 EM-Fusion Lightning checkpoint 进行推理。
-
-支持两种模式：
-    --mode eval    在指定 parquet 上计算 MAE / RMSE / EwT@0.1 / EwT@0.5
-    --mode single  对 parquet 前 N 条样本逐条推理，打印预测能量与真实能量
-
-脚本会自动从 checkpoint 的 hyper_parameters 读取训练时的架构配置
-（fused_dim / use_text_branch / text_only 等），重建与训练一致的模型，
-因此无需手工指定架构参数，避免权重键不匹配。
-
-用法（equiformer_v3 conda 环境）：
-    conda activate equiformer_v3
-    python scripts/inference.py \
-        --ckpt checkpoints/geo_only_baseline/em_fusion-epoch=35-maeval/mae=0.3725.ckpt \
-        --data data/oc20/OC20_IS2EF/co_1_4000.parquet \
-        --mode eval
-
-    python scripts/inference.py \
-        --ckpt checkpoints/geo_only_baseline/em_fusion-epoch=35-maeval/mae=0.3725.ckpt \
-        --data data/oc20/OC20_IS2EF/co_1_4000.parquet \
-        --mode single --num-samples 5
-"""
 
 from __future__ import annotations
 
@@ -42,12 +17,7 @@ from em_fusion.models.em_fusion import EMFusionModel
 from em_fusion.dataset.parquet.oc20_dataset import OC20Dataset, collate_fn
 
 
-# ---------------------------------------------------------------------------
-# 工具
-# ---------------------------------------------------------------------------
-
 def _resolve_path(p):
-    """把相对路径解析到项目根目录（避免依赖当前工作目录）。"""
     if p is None:
         return p
     p = str(p)
@@ -56,19 +26,10 @@ def _resolve_path(p):
     alt = PROJECT_ROOT / p
     if alt.exists():
         return str(alt)
-    return p  # 保持原样，让后续加载时报错并给出路径信息
+    return p
 
-
-# ---------------------------------------------------------------------------
-# 模型加载
-# ---------------------------------------------------------------------------
 
 def load_model_from_ckpt(ckpt_path: str, device: torch.device):
-    """
-    从 PyTorch Lightning checkpoint 重建模型并加载权重。
-
-    返回 (model, matbert_name)。
-    """
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     hp = ckpt.get("hyper_parameters", {})
     state_dict = ckpt["state_dict"]
@@ -78,7 +39,6 @@ def load_model_from_ckpt(ckpt_path: str, device: torch.device):
     print(f"  mode       : {hp.get('_model_mode', '?')}")
     print(f"  description: {hp.get('_description', '?')}")
 
-    # ── 从 hparams 读取架构配置（缺失时用训练默认值）──
     fused_dim = int(hp.get("model.fused_dim", 256))
     matbert_name = hp.get("model.matbert_name", "matBert/matbert-base-uncased")
     num_attn_heads = int(hp.get("model.num_attn_heads", 8))
@@ -86,7 +46,6 @@ def load_model_from_ckpt(ckpt_path: str, device: torch.device):
     eq_checkpoint = hp.get("model.eq_checkpoint", "checkpoints/eq2_31M_ec4_allmd.pt")
     freeze_equiformer = bool(hp.get("model.freeze_equiformer", True))
 
-    # ── 推导训练模式（优先用 _model_mode，旧 checkpoint 则按字段判断）──
     mode = hp.get("_model_mode", None)
     use_text = hp.get("model.use_text_branch", True)
     text_only = hp.get("model.text_only", False)
@@ -120,7 +79,6 @@ def load_model_from_ckpt(ckpt_path: str, device: torch.device):
         text_only=text_only,
     )
 
-    # ── 提取 model.* 权重（去掉前缀）──
     trained_sd = {}
     for key, value in state_dict.items():
         if key.startswith("model."):
@@ -137,10 +95,6 @@ def load_model_from_ckpt(ckpt_path: str, device: torch.device):
     print("  ✅ 模型加载完成")
     return model, matbert_name
 
-
-# ---------------------------------------------------------------------------
-# 数据 / 推理
-# ---------------------------------------------------------------------------
 
 def build_dataloader(parquet_path, matbert_name, max_text_len, batch_size, num_workers):
     dataset = OC20Dataset(
@@ -161,7 +115,6 @@ def build_dataloader(parquet_path, matbert_name, max_text_len, batch_size, num_w
 
 @torch.no_grad()
 def predict_batch(model: EMFusionModel, batch: dict, device: torch.device):
-    """对一批样本做前向，返回 (pred_cpu, target_cpu)。"""
     if getattr(model, "text_only", False):
         out = model(
             graph_batch=None,
@@ -216,10 +169,6 @@ def _print_metrics(preds: torch.Tensor, targets: torch.Tensor):
     print(f"  Max Err : {max_err:.6f} eV")
     print(f"{'─' * 50}")
 
-
-# ---------------------------------------------------------------------------
-# 主函数
-# ---------------------------------------------------------------------------
 
 def main():
     parser = argparse.ArgumentParser(description="EM-Fusion checkpoint 推理")

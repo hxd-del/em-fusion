@@ -1,8 +1,3 @@
-# 冻结预训练 Equiformer 与 MatBERT，只训练共享投影。
-# 有效对比 batch = 16 × 8 = 128。同一吸附质+体相在这 128 条里最多 2 条。
-#
-# CUDA_VISIBLE_DEVICES=0,5 python scripts/train_align.py --config configs/align_geo_text.yaml
-# 设置可见卡之后，cuda:0 是物理卡 0，cuda:1 是物理卡 5。
 
 seed: 42
 output_dir: ./checkpoints/align_geo_text

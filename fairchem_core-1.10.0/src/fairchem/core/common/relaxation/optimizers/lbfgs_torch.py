@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -21,7 +15,6 @@ if TYPE_CHECKING:
 
 
 class LBFGS:
-    """Limited memory BFGS optimizer for batch ML relaxations."""
 
     def __init__(
         self,
@@ -34,17 +27,6 @@ class LBFGS:
         traj_dir: Path | None = None,
         traj_names: list[str] | None = None,
     ) -> None:
-        """
-        Args:
-            optimizable_batch: an optimizable batch which includes a model and a batch of data
-            maxstep: largest step that any atom is allowed to move
-            memory: Number of steps to be stored in memory
-            damping: The calculated step is multiplied with this number before added to the positions.
-            alpha: Initial guess for the Hessian (curvature of energy surface)
-            save_full_traj: wether to save full trajectory
-            traj_dir: path to save trajectories in
-            traj_names: list of trajectory files names
-        """
         self.optimizable = optimizable_batch
         self.maxstep = maxstep
         self.memory = memory
@@ -110,12 +92,9 @@ class LBFGS:
             f"{iteration} " + " ".join(f"{x:0.3f}" for x in max_forces.tolist())
         )
 
-        # save after converged or all iterations ran
         if iteration > 0 and self.trajectories is not None:
             self.write()
 
-        # GPU memory usage as per nvidia-smi seems to gradually build up as
-        # batches are processed. This releases unoccupied cached memory.
         torch.cuda.empty_cache()
 
         if self.trajectories is not None:
@@ -125,7 +104,6 @@ class LBFGS:
                 traj_fl = Path(self.traj_dir / f"{name}.traj_tmp", mode="w")
                 traj_fl.rename(traj_fl.with_suffix(".traj"))
 
-        # set predicted values to batch
         for name, value in self.optimizable.results.items():
             setattr(self.optimizable.batch, name, value)
 
@@ -150,13 +128,11 @@ class LBFGS:
         )
 
     def step(self, iteration: int) -> None:
-        # cast forces and positions to float64 otherwise the algorithm is prone to overflow
         forces = self.optimizable.get_forces(apply_constraint=True).to(
             dtype=torch.float64
         )
         pos = self.optimizable.get_positions().to(dtype=torch.float64)
 
-        # Update s, y, rho
         if iteration > 0:
             s0 = pos - self.r0
             self.s.append(s0)
@@ -171,7 +147,7 @@ class LBFGS:
         q = -forces
 
         for i in range(loopmax - 1, -1, -1):
-            alpha[i] = self.rho[i] * self._batched_dot(self.s[i], q)  # b
+            alpha[i] = self.rho[i] * self._batched_dot(self.s[i], q)
             q -= alpha[i][self.optimizable.batch_indices, ..., None] * self.y[i]
 
         z = self.H0 * q
@@ -182,12 +158,10 @@ class LBFGS:
                 - beta[self.optimizable.batch_indices, ..., None]
             )
 
-        # descent direction
         p = -z
         dr = self.determine_step(p)
 
         if torch.abs(dr).max() < 1e-7:
-            # Same configuration again (maybe a restart):
             return
 
         self.optimizable.set_positions(pos + dr)

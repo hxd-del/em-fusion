@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -58,7 +52,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
         direct_forces: bool = True,
         regress_forces: bool = True,
         regress_stress: bool = False,
-        # escnmd specific
         num_layers: int = 2,
         hidden_channels: int = 128,
         norm_type: str = "rms_norm_sh",
@@ -89,14 +82,12 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
         self.mlp_type = mlp_type
         self.use_envelope = use_envelope
 
-        # rotation utils
         Jd_list = torch.load(os.path.join(os.path.dirname(__file__), "Jd.pt"))
         for l in range(self.lmax + 1):
             self.register_buffer(f"Jd_{l}", Jd_list[l])
         self.sph_feature_size = int((self.lmax + 1) ** 2)
         self.mappingReduced = CoefficientMapping(self.lmax, self.mmax)
 
-        # lmax_lmax for node, lmax_mmax for edge
         self.SO3_grid = nn.ModuleDict()
         self.SO3_grid["lmax_lmax"] = SO3_Grid(
             self.lmax, self.lmax, resolution=grid_resolution, rescale=True
@@ -105,12 +96,10 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
             self.lmax, self.mmax, resolution=grid_resolution, rescale=True
         )
 
-        # atom embedding
         self.sphere_embedding = nn.Embedding(
             self.max_num_elements, self.sphere_channels
         )
 
-        # edge distance embedding
         self.cutoff = cutoff
         self.edge_channels = edge_channels
         self.distance_function = distance_function
@@ -133,7 +122,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
         else:
             raise ValueError("Unknown distance function")
 
-        # equivariant initial embedding
         self.source_embedding = nn.Embedding(self.max_num_elements, self.edge_channels)
         self.target_embedding = nn.Embedding(self.max_num_elements, self.edge_channels)
         nn.init.uniform_(self.source_embedding.weight.data, -0.001, 0.001)
@@ -165,7 +153,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
         self.norm_type = norm_type
         self.act_type = act_type
 
-        # Initialize the blocks for each layer
         self.blocks = nn.ModuleList()
         for _ in range(self.num_layers):
             block = eSEN_Block(
@@ -232,9 +219,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
 
     @conditional_grad(torch.enable_grad())
     def forward(self, data_dict) -> dict[str, torch.Tensor]:
-        ###############################################################
-        # gradient-based forces/stress
-        ###############################################################
         data_dict["atomic_numbers"] = data_dict["atomic_numbers"].long()
 
         displacement = None
@@ -245,7 +229,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
                 dtype=data_dict["pos"].dtype,
                 device=data_dict["pos"].device,
             )
-            # num_batch = data_dict["num_graphs"]
             num_batch = data_dict.get("num_graphs", len(data_dict["natoms"]))
             displacement = displacement.view(-1, 3, 3).expand(num_batch, 3, 3)
             displacement.requires_grad = True
@@ -283,7 +266,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
                 - data_dict["pos"][data_dict["edge_index"][1]]
                 + shifts
             )
-            # pylint: disable=E1102
             edge_distance = torch.linalg.norm(edge_distance_vec, dim=-1, keepdim=False)
             graph_dict = {
                 "atomic_numbers_full": data_dict["atomic_numbers_full"],
@@ -298,9 +280,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
             graph_dict["edge_distance_vec"]
         )
 
-        ###############################################################
-        # Initialize node embeddings
-        ###############################################################
 
         x_message = torch.zeros(
             data_dict["pos"].shape[0],
@@ -311,12 +290,8 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
         )
         x_message[:, 0, :] = self.sphere_embedding(data_dict["atomic_numbers"])
 
-        ##################
-        ### DeNS Start ###
-        ##################
 
         num_atoms = len(data_dict.atomic_numbers)
-        # Node-wise force encoding during denoising positions
         if (
             hasattr(data_dict, "denoising_pos_forward")
             and data_dict.denoising_pos_forward
@@ -347,17 +322,13 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
         force_norm = force_norm.view(-1, 1, 1)
         force_norm = force_norm / math.sqrt(
             3.0
-        )  # since we use `component` normalization
+        )
         force_embedding = force_sh * force_norm
 
         force_embedding = self.force_embedding(force_embedding)
         x_message = x_message + force_embedding
 
-        ##################
-        ###  DeNS End  ###
-        ##################
 
-        # edge degree embedding
         edge_distance_embedding = self.distance_expansion(graph_dict["edge_distance"])
         source_embedding = self.source_embedding(
             data_dict["atomic_numbers"][graph_dict["edge_index"][0]]
@@ -376,9 +347,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
             wigner_inv,
         )
 
-        ###############################################################
-        # Update spherical node embeddings
-        ###############################################################
         if graph_dict["edge_index"].shape[1] != 0:
             for i in range(self.num_layers):
                 if self.activation_checkpointing:
@@ -404,7 +372,6 @@ class eSEN_DeNS_Backbone(nn.Module, GraphModelMixin):
                         node_offset=graph_dict["node_offset"],
                     )
 
-        # Final layer norm
         x_message = self.norm(x_message)
 
         out = {
@@ -494,7 +461,6 @@ class MLP_EFS_Head(nn.Module, HeadInterface):
         )
         energy.index_add_(0, data["batch"], node_energy.view(-1))
 
-        # no train on noisy energy for conserved
         if hasattr(data, "denoising_pos_forward") and data.denoising_pos_forward:
             energy = energy * 0.0
 
@@ -514,7 +480,7 @@ class MLP_EFS_Head(nn.Module, HeadInterface):
             outputs[forces_key] = forces
             outputs[stress_key] = stress.view(
                 -1, 9
-            )  # NOTE to work better with current Multi-task trainer
+            )
             data["cell"] = emb["orig_cell"]
         elif self.regress_forces:
             forces = (

@@ -1,11 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-
-Code based on ase.optimize
-"""
 
 from __future__ import annotations
 
@@ -21,7 +13,6 @@ from torch_scatter import scatter
 
 from fairchem.core.common.relaxation.ase_utils import batch_to_atoms
 
-# this can be removed after pinning ASE dependency >= 3.23
 try:
     from ase.optimize.optimize import Optimizable
 except ImportError:
@@ -54,17 +45,6 @@ def compare_batches(
     tol: float = 1e-6,
     excluded_properties: set[str] | None = None,
 ) -> list[str]:
-    """Compare properties between two batches
-
-    Args:
-        batch1: atoms batch
-        batch2: atoms batch
-        tol: tolerance used to compare equility of floating point properties
-        excluded_properties: list of properties to exclude from comparison
-
-    Returns:
-        list of system changes, property names that are differente between batch1 and batch2
-    """
     system_changes = []
 
     if batch1 is None:
@@ -74,7 +54,6 @@ def compare_batches(
         if excluded_properties:
             properties_to_check -= set(excluded_properties)
 
-        # Check properties that aren't
         for prop in ALL_CHANGES:
             if prop in properties_to_check:
                 properties_to_check.remove(prop)
@@ -87,11 +66,6 @@ def compare_batches(
 
 
 class OptimizableBatch(Optimizable):
-    """A Batch version of ase Optimizable Atoms
-
-    This class can be used with ML relaxations in fairchem.core.relaxations.ml_relaxation
-    or in ase relaxations classes, i.e. ase.optimize.lbfgs
-    """
 
     ignored_changes: ClassVar[set[str]] = set()
 
@@ -104,17 +78,6 @@ class OptimizableBatch(Optimizable):
         numpy: bool = False,
         masked_eps: float = 1e-8,
     ):
-        """Initialize Optimizable Batch
-
-        Args:
-            batch: A batch of atoms graph data
-            model: An instance of a BaseTrainer derived class
-            transform: graph transform
-            mask_converged: if true will mask systems in batch that are already converged
-            numpy: whether to cast results to numpy arrays
-            masked_eps: masking systems that are converged when using ASE optimizers results in divisions by zero
-                from zero differences in masked positions at future steps, we add a small number to prevent this.
-        """
         self.batch = batch.to(trainer.device)
         self.trainer = trainer
         self.transform = transform
@@ -126,7 +89,7 @@ class OptimizableBatch(Optimizable):
         self.results = {}
         self._eps = masked_eps
 
-        self.otf_graph = True  # trainer._unwrapped_model.otf_graph
+        self.otf_graph = True
         if not self.otf_graph and "edge_index" not in self.batch:
             self.update_graph()
 
@@ -136,7 +99,6 @@ class OptimizableBatch(Optimizable):
 
     @property
     def batch_indices(self):
-        """Get the batch indices specifying which position/force corresponds to which batch."""
         return self.batch.batch
 
     @property
@@ -152,7 +114,6 @@ class OptimizableBatch(Optimizable):
         return self._update_mask
 
     def check_state(self, batch: Batch, tol: float = 1e-12) -> bool:
-        """Check for any system changes since last calculation."""
         return compare_batches(
             self._cached_batch,
             batch,
@@ -161,20 +122,17 @@ class OptimizableBatch(Optimizable):
         )
 
     def _predict(self) -> None:
-        """Run prediction if batch has any changes."""
         system_changes = self.check_state(self.batch)
         if len(system_changes) > 0:
             self.torch_results = self.trainer.predict(
                 self.batch, per_image=False, disable_tqdm=True
             )
-            # save only subset of props in simple namespace instead of cloning the whole batch to save memory
             changes = ALL_CHANGES - set(self.ignored_changes)
             self._cached_batch = SimpleNamespace(
                 **{prop: self.batch[prop].clone() for prop in changes}
             )
 
     def get_property(self, name, no_numpy: bool = False) -> torch.Tensor | NDArray:
-        """Get a predicted property by name."""
         self._predict()
         if self.numpy:
             self.results = {
@@ -190,7 +148,6 @@ class OptimizableBatch(Optimizable):
         return self.results[name] if no_numpy is False else self.torch_results[name]
 
     def get_positions(self) -> torch.Tensor | NDArray:
-        """Get the batch positions"""
         pos = self.batch.pos.clone()
         if self.numpy:
             if self.mask_converged:
@@ -200,7 +157,6 @@ class OptimizableBatch(Optimizable):
         return pos
 
     def set_positions(self, positions: torch.Tensor | NDArray) -> None:
-        """Set the atom positions in the batch."""
         if isinstance(positions, np.ndarray):
             positions = torch.tensor(positions)
 
@@ -217,7 +173,6 @@ class OptimizableBatch(Optimizable):
     def get_forces(
         self, apply_constraint: bool = False, no_numpy: bool = False
     ) -> torch.Tensor | NDArray:
-        """Get predicted batch forces."""
         forces = self.get_property("forces", no_numpy=no_numpy)
         if apply_constraint:
             fixed_idx = torch.where(self.batch.fixed == 1)[0]
@@ -227,28 +182,23 @@ class OptimizableBatch(Optimizable):
         return forces
 
     def get_potential_energy(self, **kwargs) -> torch.Tensor | NDArray:
-        """Get predicted energy as the sum of all batch energies."""
-        # ASE 3.22.1 expects a check for force_consistent calculations
         if kwargs.get("force_consistent", False) is True:
             raise PropertyNotImplementedError(
                 "force_consistent calculations are not implemented"
             )
         if (
             len(self.batch) == 1
-        ):  # unfortunately batch size 1 returns a float, not a tensor
+        ):
             return self.get_property("energy")
         return self.get_property("energy").sum()
 
     def get_potential_energies(self) -> torch.Tensor | NDArray:
-        """Get the predicted energy for each system in batch."""
         return self.get_property("energy")
 
     def get_cells(self) -> torch.Tensor:
-        """Get batch crystallographic cells."""
         return self.batch.cell
 
     def set_cells(self, cells: torch.Tensor | NDArray) -> None:
-        """Set batch cells."""
         assert self.batch.cell.shape == cells.shape, "Cell shape mismatch"
         if isinstance(cells, np.ndarray):
             cells = torch.tensor(cells, dtype=torch.float32, device=self.device)
@@ -256,18 +206,15 @@ class OptimizableBatch(Optimizable):
         self.batch.cell[self.update_mask] = cells[self.update_mask]
 
     def get_volumes(self) -> torch.Tensor:
-        """Get a tensor of volumes for each cell in batch"""
         cells = self.get_cells()
         return torch.linalg.det(cells)
 
     def iterimages(self) -> Batch:
-        # XXX document purpose of iterimages - this is just needed to work with ASE optimizers
         yield self.batch
 
     def get_max_forces(
         self, forces: torch.Tensor | None = None, apply_constraint: bool = False
     ) -> torch.Tensor:
-        """Get the maximum forces per structure in batch"""
         if forces is None:
             forces = self.get_forces(apply_constraint=apply_constraint, no_numpy=True)
         return scatter((forces**2).sum(axis=1).sqrt(), self.batch_indices, reduce="max")
@@ -278,7 +225,6 @@ class OptimizableBatch(Optimizable):
         fmax: float,
         max_forces: torch.Tensor | None = None,
     ) -> bool:
-        """Check if norm of all predicted forces are below fmax"""
         if forces is not None:
             if isinstance(forces, np.ndarray):
                 forces = torch.tensor(forces, device=self.device, dtype=torch.float32)
@@ -287,26 +233,20 @@ class OptimizableBatch(Optimizable):
             max_forces = self.get_max_forces()
 
         update_mask = max_forces.ge(fmax)
-        # update cached mask
         if self.mask_converged:
             if self._update_mask is None:
                 self._update_mask = update_mask
             else:
-                # some models can have random noise in their predictions, so the mask is updated by
-                # keeping all previously converged structures masked even if new force predictions
-                # push it slightly above threshold
                 self._update_mask = torch.logical_and(self._update_mask, update_mask)
             update_mask = self._update_mask
 
         return not torch.any(update_mask).item()
 
     def get_atoms_list(self) -> list[Atoms]:
-        """Get ase Atoms objects corresponding to the batch"""
-        self._predict()  # in case no predictions have been run
+        self._predict()
         return batch_to_atoms(self.batch, results=self.torch_results)
 
     def update_graph(self):
-        """Update the graph if model does not use otf_graph."""
         graph = self.trainer._unwrapped_model.generate_graph(self.batch)
         self.batch.edge_index = graph.edge_index
         self.batch.cell_offsets = graph.cell_offsets
@@ -315,15 +255,10 @@ class OptimizableBatch(Optimizable):
             self.batch = self.transform(self.batch)
 
     def __len__(self) -> int:
-        # TODO: this might be changed in ASE to be 3 * len(self.atoms)
         return len(self.batch.pos)
 
 
 class OptimizableUnitCellBatch(OptimizableBatch):
-    """Modify the supercell and the atom positions in relaxations.
-
-    Based on ase UnitCellFilter to work on data batches
-    """
 
     def __init__(
         self,
@@ -339,42 +274,6 @@ class OptimizableUnitCellBatch(OptimizableBatch):
         scalar_pressure: float = 0.0,
         masked_eps: float = 1e-8,
     ):
-        """Create a filter that returns the forces and unit cell stresses together, for simultaneous optimization.
-
-        For full details see:
-            E. B. Tadmor, G. S. Smith, N. Bernstein, and E. Kaxiras,
-            Phys. Rev. B 59, 235 (1999)
-
-        Args:
-            batch: A batch of atoms graph data
-            model: An instance of a BaseTrainer derived class
-            transform: graph transform
-            numpy: whether to cast results to numpy arrays
-            mask_converged: if true will mask systems in batch that are already converged
-            mask: a boolean mask specifying which strain components are allowed to relax
-            cell_factor:
-                Factor by which deformation gradient is multiplied to put
-                it on the same scale as the positions when assembling
-                the combined position/cell vector. The stress contribution to
-                the forces is scaled down by the same factor. This can be thought
-                of as a very simple preconditioner. Default is number of atoms
-                which gives approximately the correct scaling.
-            hydrostatic_strain:
-                Constrain the cell by only allowing hydrostatic deformation.
-                The virial tensor is replaced by np.diag([np.trace(virial)]*3).
-            constant_volume:
-                Project out the diagonal elements of the virial tensor to allow
-                relaxations at constant volume, e.g. for mapping out an
-                energy-volume curve. Note: this only approximately conserves
-                the volume and breaks energy/force consistency so can only be
-                used with optimizers that do require a line minimisation
-                (e.g. FIRE).
-            scalar_pressure:
-                Applied pressure to use for enthalpy pV term. As above, this
-                breaks energy/force consistency.
-            masked_eps: masking systems that are converged when using ASE optimizers results in divisions by zero
-                from zero differences in masked positions at future steps, we add a small number to prevent this.
-        """
         super().__init__(
             batch=batch,
             trainer=trainer,
@@ -390,7 +289,6 @@ class OptimizableUnitCellBatch(OptimizableBatch):
         if mask is None:
             mask = torch.eye(3, device=self.device)
 
-        # TODO make sure mask is on GPU
         if mask.shape == (6,):
             self.mask = torch.tensor(
                 voigt_6_to_full_3x3_stress(mask.detach().cpu()),
@@ -418,10 +316,6 @@ class OptimizableUnitCellBatch(OptimizableBatch):
 
     @cached_property
     def batch_indices(self):
-        """Get the batch indices specifying which position/force corresponds to which batch.
-
-        We augment this to specify the batch indices for augmented positions and forces.
-        """
         augmented_batch = torch.repeat_interleave(
             torch.arange(
                 len(self.batch), dtype=self.batch.batch.dtype, device=self.device
@@ -431,13 +325,11 @@ class OptimizableUnitCellBatch(OptimizableBatch):
         return torch.cat([self.batch.batch, augmented_batch])
 
     def deform_grad(self):
-        """Get the cell deformation matrix"""
         return torch.transpose(
             torch.linalg.solve(self.orig_cells, self.get_cells()), 1, 2
         )
 
     def get_positions(self):
-        """Get positions and cell deformation gradient."""
         cur_deform_grad = self.deform_grad()
         natoms = self.batch.num_nodes
         pos = torch.zeros(
@@ -446,22 +338,14 @@ class OptimizableUnitCellBatch(OptimizableBatch):
             device=self.device,
         )
 
-        # Augmented positions are the self.atoms.positions but without the applied deformation gradient
         pos[:natoms] = torch.linalg.solve(
             cur_deform_grad[self.batch.batch, :, :],
             self.batch.pos.view(-1, 3, 1),
         ).view(-1, 3)
-        # cell DOFs are the deformation gradient times a scaling factor
         pos[natoms:] = self.cell_factor * cur_deform_grad.view(-1, 3)
         return pos.cpu().numpy() if self.numpy else pos
 
     def set_positions(self, positions: torch.Tensor | NDArray):
-        """Set positions and cell.
-
-        positions has shape (natoms + ncells * 3, 3).
-        the first natoms rows are the positions of the atoms, the last nsystems * three rows are the deformation tensor
-        for each cell.
-        """
         if isinstance(positions, np.ndarray):
             positions = torch.tensor(positions)
 
@@ -470,14 +354,9 @@ class OptimizableUnitCellBatch(OptimizableBatch):
         new_atom_positions = positions[:natoms]
         new_deform_grad = (positions[natoms:] / self.cell_factor).view(-1, 3, 3)
 
-        # TODO check that in fact symmetry is preserved setting cells and positions
-        # Set the new cell from the original cell and the new deformation gradient.  Both current and final structures
-        # should preserve symmetry.
         new_cells = torch.bmm(self.orig_cells, torch.transpose(new_deform_grad, 1, 2))
         self.set_cells(new_cells)
 
-        # Set the positions from the ones passed in (which are without the deformation gradient applied) and the new
-        # deformation gradient. This should also preserve symmetry
         new_atom_positions = torch.bmm(
             new_atom_positions.view(-1, 1, 3),
             torch.transpose(
@@ -487,16 +366,12 @@ class OptimizableUnitCellBatch(OptimizableBatch):
         super().set_positions(new_atom_positions.view(-1, 3))
 
     def get_potential_energy(self, **kwargs):
-        """
-        returns potential energy including enthalpy PV term.
-        """
         atoms_energy = super().get_potential_energy(**kwargs)
         return atoms_energy + self.pressure[0, 0] * self.get_volumes().sum()
 
     def get_forces(
         self, apply_constraint: bool = False, no_numpy: bool = False
     ) -> torch.Tensor | NDArray:
-        """Get forces and unit cell stress."""
         stress = self.get_property("stress", no_numpy=True).view(-1, 3, 3)
         atom_forces = self.get_property("forces", no_numpy=True)
 
@@ -516,11 +391,9 @@ class OptimizableUnitCellBatch(OptimizableBatch):
         )
         virial = torch.transpose(virial, dim0=1, dim1=2)
 
-        # TODO this does not work yet! maybe _batch_trace gives an issue
         if self.hydrostatic_strain:
             virial = self._batch_diag(self._batch_trace(virial) / 3.0)
 
-        # Zero out components corresponding to fixed lattice elements
         if (self.mask != 1.0).any():
             virial *= self.mask.view(-1, 3, 3)
 

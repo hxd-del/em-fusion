@@ -10,24 +10,6 @@ from .so3 import SO3_Embedding
 
 
 class EdgeDegreeEmbedding(torch.nn.Module):
-    """
-
-    Args:
-        sphere_channels (int):      Number of spherical channels
-
-        lmax_list (list:int):       List of degrees (l) for each resolution
-        mmax_list (list:int):       List of orders (m) for each resolution
-
-        SO3_rotation (list:SO3_Rotation): Class to calculate Wigner-D matrices and rotate embeddings
-        mappingReduced (CoefficientMappingModule): Class to convert l and m indices once node embedding is rotated
-
-        max_num_elements (int):     Maximum number of atomic numbers
-        edge_channels_list (list:int):  List of sizes of invariant edge embedding. For example, [input_channels, hidden_channels, hidden_channels].
-                                        The last one will be used as hidden size when `use_atom_edge_embedding` is `True`.
-        use_atom_edge_embedding (bool): Whether to use atomic embedding along with relative distance for edge scalar features
-
-        rescale_factor (float):     Rescale the sum aggregation
-    """
 
     def __init__(
         self,
@@ -52,8 +34,6 @@ class EdgeDegreeEmbedding(torch.nn.Module):
         self.m_0_num_coefficients: int = self.mappingReduced.m_size[0]
         self.m_all_num_coefficents: int = len(self.mappingReduced.l_harmonic)
 
-        # Create edge scalar (invariant to rotations) features
-        # Embedding function of the atomic numbers
         self.max_num_elements = max_num_elements
         self.edge_channels_list = copy.deepcopy(edge_channels_list)
         self.use_atom_edge_embedding = use_atom_edge_embedding
@@ -73,7 +53,6 @@ class EdgeDegreeEmbedding(torch.nn.Module):
         else:
             self.source_embedding, self.target_embedding = None, None
 
-        # Embedding function of distance
         self.edge_channels_list.append(self.m_0_num_coefficients * self.sphere_channels)
         self.rad_func = RadialFunction(self.edge_channels_list)
 
@@ -83,8 +62,8 @@ class EdgeDegreeEmbedding(torch.nn.Module):
         self, atomic_numbers, edge_distance, edge_index, num_nodes, node_offset=0
     ):
         if self.use_atom_edge_embedding:
-            source_element = atomic_numbers[edge_index[0]]  # Source atom atomic number
-            target_element = atomic_numbers[edge_index[1]]  # Target atom atomic number
+            source_element = atomic_numbers[edge_index[0]]
+            target_element = atomic_numbers[edge_index[1]]
             source_embedding = self.source_embedding(source_element)
             target_embedding = self.target_embedding(target_element)
             x_edge = torch.cat(
@@ -117,13 +96,10 @@ class EdgeDegreeEmbedding(torch.nn.Module):
         x_edge_embedding.set_embedding(x_edge_m_all)
         x_edge_embedding.set_lmax_mmax(self.lmax_list.copy(), self.mmax_list.copy())
 
-        # Reshape the spherical harmonics based on l (degree)
         x_edge_embedding._l_primary(self.mappingReduced)
 
-        # Rotate back the irreps
         x_edge_embedding._rotate_inv(self.SO3_rotation, self.mappingReduced)
 
-        # Compute the sum of the incoming neighboring messages for each target node
         x_edge_embedding._reduce_edge(edge_index[1] - node_offset, num_nodes)
         x_edge_embedding.embedding = x_edge_embedding.embedding / self.rescale_factor
 

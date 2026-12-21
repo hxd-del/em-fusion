@@ -1,19 +1,3 @@
-"""
-CGCNN-like embeddings using continuous values instead of original k-hot.
-
-Properties:
-    Group number
-    Period number
-    Electronegativity
-    Covalent radius
-    Valence electrons
-    First ionization energy
-    Electron affinity
-    Block
-    Atomic Volume
-
-NaN stored for unavaialable parameters.
-"""
 
 from __future__ import annotations
 

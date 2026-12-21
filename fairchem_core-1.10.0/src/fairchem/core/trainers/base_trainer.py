@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -78,8 +72,6 @@ class BaseTrainer(ABC):
         loss_functions: dict[str, str | float],
         evaluation_metrics: dict[str, str],
         identifier: str,
-        # TODO: dealing with local rank is dangerous
-        # T201111838 remove this and use CUDA_VISIBILE_DEVICES instead so trainers don't need to know about which devie to use
         local_rank: int,
         timestamp_id: str | None = None,
         run_dir: str | None = None,
@@ -108,8 +100,7 @@ class BaseTrainer(ABC):
             self.device = torch.device(f"cuda:{local_rank}")
         else:
             self.device = torch.device("cpu")
-            self.cpu = True  # handle case when `--cpu` isn't specified
-            # but there are no gpu devices available
+            self.cpu = True
 
         if run_dir is None:
             run_dir = os.getcwd()
@@ -152,10 +143,8 @@ class BaseTrainer(ABC):
             "slurm": slurm,
             "gp_gpus": gp_gpus,
         }
-        # AMP Scaler
         self.scaler = torch.GradScaler("cuda") if amp and not self.cpu else None
 
-        # Fill in SLURM information in config, if applicable
         if "SLURM_JOB_ID" in os.environ and "folder" in self.config["slurm"]:
             if "SLURM_ARRAY_JOB_ID" in os.environ:
                 self.config["slurm"]["job_id"] = "{}_{}".format(
@@ -174,7 +163,6 @@ class BaseTrainer(ABC):
                     self.timestamp_id,
                 )
 
-        # Define datasets
         if isinstance(dataset, list):
             if len(dataset) > 0:
                 self.config["dataset"] = dataset[0]
@@ -183,7 +171,6 @@ class BaseTrainer(ABC):
             if len(dataset) > 2:
                 self.config["test_dataset"] = dataset[2]
         elif isinstance(dataset, dict):
-            # or {} in cases where "dataset": None is explicitly defined
             self.config["dataset"] = dataset.get("train", {}) or {}
             self.config["val_dataset"] = dataset.get("val", {}) or {}
             self.config["test_dataset"] = dataset.get("test", {}) or {}
@@ -191,7 +178,6 @@ class BaseTrainer(ABC):
         else:
             self.config["dataset"] = dataset or {}
 
-        # add empty dicts for missing datasets
         for dataset_name in ("val_dataset", "test_dataset", "relax_dataset"):
             if dataset_name not in self.config:
                 self.config[dataset_name] = {}
@@ -201,13 +187,11 @@ class BaseTrainer(ABC):
             os.makedirs(self.config["cmd"]["results_dir"], exist_ok=True)
             os.makedirs(self.config["cmd"]["logs_dir"], exist_ok=True)
 
-        ### backwards compatability with OCP v<2.0
         self.config = update_config(self.config)
 
         if distutils.is_master():
             logging.info(yaml.dump(self.config, default_flow_style=False))
 
-        # define attributes for readability
         self.elementrefs = {}
         self.normalizers = {}
         self.train_dataset = None
@@ -221,13 +205,12 @@ class BaseTrainer(ABC):
 
     @abstractmethod
     def train(self, disable_eval_tqdm: bool = False) -> None:
-        """Run model training iterations."""
+        pass
 
     @staticmethod
     def _get_timestamp(device: torch.device, suffix: str | None) -> str:
         now = datetime.datetime.now().timestamp()
         timestamp_tensor = torch.tensor(now).to(device)
-        # create directories from master rank only
         distutils.broadcast(timestamp_tensor, 0)
         timestamp_str = datetime.datetime.fromtimestamp(
             timestamp_tensor.float().item()
@@ -254,7 +237,6 @@ class BaseTrainer(ABC):
 
     @staticmethod
     def set_seed(seed) -> None:
-        # https://pytorch.org/docs/stable/notes/randomness.html
         random.seed(seed)
         np.random.seed(seed)
         torch.manual_seed(seed)
@@ -263,7 +245,6 @@ class BaseTrainer(ABC):
         torch.backends.cudnn.benchmark = False
 
     def load_seed_from_config(self) -> None:
-        # https://pytorch.org/docs/stable/notes/randomness.html
         if self.config["cmd"]["seed"] is None:
             return
         self.set_seed(self.config["cmd"]["seed"])
@@ -343,17 +324,14 @@ class BaseTrainer(ABC):
         self.val_loader = None
         self.test_loader = None
 
-        # This is hacky and scheduled to be removed next BE week
-        # move ['X_split_settings'] to ['splits'][X]
         def convert_settings_to_split_settings(config, split_name):
-            config = copy.deepcopy(config)  # make sure we dont modify the original
+            config = copy.deepcopy(config)
             if f"{split_name}_split_settings" in config:
                 config["splits"] = {
                     split_name: config.pop(f"{split_name}_split_settings")
                 }
             return config
 
-        # load train, val, test datasets
         if "src" in self.config["dataset"]:
             logging.info(
                 f"Loading dataset: {self.config['dataset'].get('format', 'lmdb')}"
@@ -450,9 +428,6 @@ class BaseTrainer(ABC):
             )
 
     def load_references_and_normalizers(self):
-        """Load or create element references and normalizers from config"""
-        # Is it troublesome that we assume any normalizer info is in train? What if there is no
-        # training dataset? What happens if we just specify a test
 
         elementref_config = (
             self.config["dataset"].get("transforms", {}).get("element_references")
@@ -461,7 +436,6 @@ class BaseTrainer(ABC):
         elementrefs, normalizers = {}, {}
         if distutils.is_master():
             if elementref_config is not None:
-                # put them in a list to allow broadcasting python objects
                 elementrefs = load_references_from_config(
                     elementref_config,
                     dataset=self.train_dataset,
@@ -486,13 +460,11 @@ class BaseTrainer(ABC):
                     element_references=elementrefs,
                 )
 
-                # log out the values that will be used.
                 for output, normalizer in normalizers.items():
                     logging.info(
                         f"Normalization values for output {output}: mean={normalizer.mean.item()}, rmsd={normalizer.rmsd.item()}."
                     )
 
-        # put them in a list to broadcast them
         elementrefs, normalizers = [elementrefs], [normalizers]
         distutils.broadcast_object_list(
             object_list=elementrefs, src=0, device=self.device
@@ -500,7 +472,6 @@ class BaseTrainer(ABC):
         distutils.broadcast_object_list(
             object_list=normalizers, src=0, device=self.device
         )
-        # make sure element refs and normalizers are on this device
         self.elementrefs.update(
             {
                 output: elementref.to(self.device)
@@ -524,7 +495,6 @@ class BaseTrainer(ABC):
                         self.config["outputs"][target_name]["decomposition"]
                     )[subtarget]
                     self.output_targets[subtarget]["parent"] = target_name
-                    # inherent properties if not available
                     if "level" not in self.output_targets[subtarget]:
                         self.output_targets[subtarget]["level"] = self.config[
                             "outputs"
@@ -542,7 +512,6 @@ class BaseTrainer(ABC):
                             ][target_name].get("eval_on_free_atoms", True)
                         )
 
-        # TODO: Assert that all targets, loss fn, metrics defined are consistent
         self.evaluation_metrics = self.config.get("evaluation_metrics", {})
         self.evaluator = Evaluator(
             task=self.name,
@@ -552,7 +521,6 @@ class BaseTrainer(ABC):
         )
 
     def load_model(self) -> None:
-        # Build model
         if distutils.is_master():
             logging.info(f"Loading model: {self.config['model']['name']}")
 
@@ -571,8 +539,6 @@ class BaseTrainer(ABC):
             )
 
         if self.logger is not None:
-            # only "watch" model if user specify watch: True because logging gradients
-            # spews too much data into W&B and makes the UI slow to respond
             if "watch" in self.config["logger"]:
                 self.logger.watch(
                     self.model, log_freq=int(self.config["logger"]["watch"])
@@ -606,7 +572,6 @@ class BaseTrainer(ABC):
             logging.info(f"Loading checkpoint from: {checkpoint_path}")
             checkpoint = torch.load(checkpoint_path, map_location=map_location)
 
-        # attributes that are necessary for training and validation
         if inference_only is False:
             self.epoch = checkpoint.get("epoch", 0)
             self.step = checkpoint.get("step", 0)
@@ -641,7 +606,6 @@ class BaseTrainer(ABC):
             load_scales_compat(self._unwrapped_model, scale_dict)
 
         for key, state_dict in checkpoint["normalizers"].items():
-            ### Convert old normalizer keys to new target keys
             if key == "target":
                 target_key = "energy"
             elif key == "grad_target":
@@ -886,13 +850,11 @@ class BaseTrainer(ABC):
             desc=f"device {rank}",
             disable=disable_tqdm,
         ):
-            # Forward.
             with torch.autocast("cuda", enabled=self.scaler is not None):
                 batch.to(self.device)
                 out = self._forward(batch)
             loss = self._compute_loss(out, batch)
 
-            # Compute metrics.
             metrics = self._compute_metrics(out, batch, evaluator, metrics)
             metrics = evaluator.update("loss", loss.item(), metrics)
 
@@ -904,7 +866,6 @@ class BaseTrainer(ABC):
             log_str = [f"{k}: {v:.4f}" for k, v in log_dict.items()]
             logging.info(", ".join(log_str))
 
-        # Make plots.
         if self.logger is not None:
             self.logger.log(
                 log_dict,
@@ -920,7 +881,6 @@ class BaseTrainer(ABC):
     def _backward(self, loss) -> None:
         self.optimizer.zero_grad()
         loss.backward()
-        # Scale down the gradients of shared parameters
         if hasattr(self.model, "shared_parameters"):
             for p, factor in self.model.shared_parameters:
                 if hasattr(p, "grad") and p.grad is not None:
@@ -935,16 +895,15 @@ class BaseTrainer(ABC):
                         )
         if self.scaler:
             self.scaler.unscale_(self.optimizer)
-            # log unscaled weights and grads
             if isinstance(self.config["logger"], dict):
                 log_weight_frequency = self.config["logger"].get("log_weight_table", -1)
             else:
-                log_weight_frequency = -1  # not wandb
+                log_weight_frequency = -1
             if (
                 self.logger is not None
                 and distutils.is_master()
                 and log_weight_frequency > 0
-                and self.step % log_weight_frequency == 1  # log on 1 instead of 0
+                and self.step % log_weight_frequency == 1
             ):
                 columns, data = get_weight_table(self.model)
                 self.logger.log_table(name="weight_table", cols=columns, data=data)
@@ -982,8 +941,6 @@ class BaseTrainer(ABC):
                 key: list(chain(*(result[key] for result in results))) for key in keys
             }
 
-            # Because of how distributed sampler works, some system ids
-            # might be repeated to make no. of samples even across GPUs.
             _, idx = np.unique(gather_results["ids"], return_index=True)
             for k in keys:
                 if "chunk_idx" in k:

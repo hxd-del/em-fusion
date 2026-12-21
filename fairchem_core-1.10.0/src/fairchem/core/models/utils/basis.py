@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -183,13 +177,8 @@ class Basis(nn.Module):
         elif basis_type == "raw" or basis_type == "rawcat":
             self.out_dim = num_in_features
         elif "sph" in basis_type:
-            # by default, we use sine function to encode distance
-            # sph must be given here
             assert sph is not None
-            # assumes the first three columns are normalizaed xyz
-            # the rest of the columns are distances
             if "cat" in basis_type:
-                # concatenate
                 self.smearing_sine = SINESmearing(num_in_features - 3, num_freqs)
                 self.out_dim = sph.out_dim + (num_in_features - 3) * num_freqs
             elif "mul" in basis_type:
@@ -203,10 +192,9 @@ class Basis(nn.Module):
                 self.smearing_sine = SINESmearing(num_in_features - 3, num_freqs)
                 self.lin = torch.nn.Linear(
                     self.smearing_sine.out_dim, dim
-                )  # make the output dimensionality comparable.
+                )
                 self.out_dim = dim * sph.out_dim
             elif "nosine" in basis_type:
-                # does not use sine smearing for encoding distance
                 self.out_dim = (num_in_features - 3) * sph.out_dim
             else:
                 raise ValueError("cat or mul not specified for spherical harnomics.")
@@ -218,13 +206,11 @@ class Basis(nn.Module):
             if "nosine" not in self.basis_type:
                 x_sine = self.smearing_sine(
                     x[:, 3:]
-                )  # the first three features correspond to edge_vec_normalized, so we ignore
+                )
                 if "cat" in self.basis_type:
-                    # just concatenate spherical edge feature and sined node features
                     assert isinstance(edge_attr_sph, torch.Tensor)
                     return torch.cat([edge_attr_sph, x_sine], dim=1)
                 elif "mul" in self.basis_type or "m40" in self.basis_type:
-                    # multiply sined node features into spherical edge feature (inspired by theory in spherical harmonics)
                     r = self.lin(x_sine)
                     outer = torch.einsum("ik,ij->ikj", edge_attr_sph, r)
                     return torch.flatten(outer, start_dim=1)
@@ -235,7 +221,6 @@ class Basis(nn.Module):
                 return torch.flatten(outer, start_dim=1)
 
         elif "raw" in self.basis_type:
-            # do nothing, just return node features
             pass
         else:
             x = self.smearing(x)
@@ -274,7 +259,6 @@ class SphericalSmearing(nn.Module):
         self.out_dim = int(np.sum(self.m == 0) + 2 * np.sum(self.m != 0))
 
     def forward(self, xyz: torch.Tensor) -> torch.Tensor:
-        # assuming input is already normalized
         assert xyz.size(1) == 3
 
         xyz = xyz / xyz.norm(dim=-1).view(-1, 1)

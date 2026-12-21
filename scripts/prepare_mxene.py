@@ -1,19 +1,3 @@
-"""
-prepare_mxene.py
-----------------
-为 HER_MXene 自建数据生成 5 折交叉验证划分 + 能量标定文件。
-
-划分方案（与论文约定一致）：
-  - 按 slab 化学式分组（同一 slab 的不同构型不跨折，即「基底不跨折」）
-  - 对 slab 组做「含 O / 不含 O」分层 5 折（每类内部随机打散后轮流分配，保证各折两类比例接近）
-  - 每折写出 train.parquet / val.parquet（sid / string / y_relaxed 三列）
-
-标定：计算全量 y_relaxed 的均值/标准差，写 her_mxene_calibration.json，
-  供 use_ebase: false 时初始化 e_shift / res_std。
-
-使用：
-    python scripts/prepare_mxene.py
-"""
 
 from __future__ import annotations
 
@@ -28,23 +12,19 @@ ELEMENT_RE = re.compile(r"[A-Z][a-z]?")
 
 
 def segment(text: str, i: int) -> str:
-    """按字面 '[SEP]' 切段（注意：不能用 pandas 的 .str.split，它会把参数当正则）。"""
     parts = [p.strip() for p in str(text).split("[SEP]")]
     return parts[i] if i < len(parts) else ""
 
 
 def slab_formula(seg2: str) -> str:
-    """第 2 段形如 'CrNS2Zr (0 0 1)'，取空格前第一个 token 作为化学式。"""
     return seg2.split()[0] if seg2 else ""
 
 
 def has_oxygen(formula: str) -> bool:
-    """按元素 token 判断化学式是否含 O（避免把 Mo/Co 里的 'o' 误判为氧）。"""
     return "O" in ELEMENT_RE.findall(formula)
 
 
 def assign_folds(formulas: np.ndarray, group_has_O: np.ndarray, n_folds: int, seed: int) -> np.ndarray:
-    """对 slab 组做含 O / 不含 O 分层 5 折：每类内部随机打散后轮流分配。"""
     rng = np.random.default_rng(seed)
     fold_of_formula = np.zeros(len(formulas), dtype=int)
     for cls in (False, True):
@@ -66,7 +46,6 @@ def main() -> None:
     df["formula"] = df["seg2"].map(slab_formula)
     df["has_O"] = df["formula"].map(has_oxygen)
 
-    # 按 slab 分组；同 slab 的样本绑在同一折（基底不跨折）
     formulas = df["formula"].unique()
     group_has_O = np.array([has_oxygen(f) for f in formulas], dtype=bool)
     fold_of_formula = assign_folds(formulas, group_has_O, n_folds, seed)
@@ -92,7 +71,6 @@ def main() -> None:
         }
         print(f"  fold{k}: train={len(train_df):3d}  val={len(val_df):3d}  val含O={int(val_df['has_O'].sum())}")
 
-    # 校验：同一 slab 不跨折
     max_folds_per_slab = int(df.groupby("formula")["fold"].nunique().max())
     assert max_folds_per_slab == 1, f"存在同一 slab 跨折: {max_folds_per_slab}"
     print(f"[prepare_mxene] 校验通过：同一 slab 均不跨折（max folds/slab = {max_folds_per_slab}）")
@@ -101,7 +79,6 @@ def main() -> None:
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[prepare_mxene] 已写 {meta_path}")
 
-    # 标定：全量 y_relaxed 均值/标准差
     y = df["y_relaxed"].to_numpy(dtype=float)
     calib = {
         "num_samples": int(len(y)),

@@ -24,7 +24,6 @@ def cosine_lr_lambda(current_step: int, scheduler_params):
     max_epochs = aii(scheduler_params["epochs"], int)
     lr_min_factor = aii(scheduler_params["lr_min_factor"], float)
 
-    # `warmup_epochs` is already multiplied with the num of iterations
     if current_step <= warmup_epochs:
         alpha = current_step / float(warmup_epochs)
         return lr_warmup_factor * (1.0 - alpha) + alpha
@@ -44,7 +43,6 @@ class CosineLRLambda:
         self.lr_min_factor = aii(scheduler_params["lr_min_factor"], float)
 
     def __call__(self, current_step: int):
-        # `warmup_epochs` is already multiplied with the num of iterations
         if current_step <= self.warmup_epochs:
             alpha = current_step / float(self.warmup_epochs)
             return self.lr_warmup_factor * (1.0 - alpha) + alpha
@@ -87,35 +85,6 @@ class MultistepLRLambda:
 
 
 class LRScheduler:
-    """
-    Notes:
-        1. scheduler.step() is called for every step for OC20 training.
-        2. We use "scheduler_params" in .yml to specify scheduler parameters.
-        3. For cosine learning rate, we use LambdaLR with lambda function being cosine:
-            scheduler: LambdaLR
-            scheduler_params:
-                lambda_type: cosine
-                ...
-        4. Following 3., if `cosine` is used, `scheduler_params` in .yml looks like:
-            scheduler: LambdaLR
-            scheduler_params:
-                lambda_type: cosine
-                warmup_epochs: ...
-                warmup_factor: ...
-                lr_min_factor: ...
-        5. Following 3., if `multistep` is used, `scheduler_params` in .yml looks like:
-            scheduler: LambdaLR
-            scheduler_params:
-                lambda_type: multistep
-                warmup_epochs: ...
-                warmup_factor: ...
-                decay_epochs: ... (list)
-                decay_rate: ...
-
-    Args:
-        optimizer (obj): torch optim object
-        config (dict): Optim dict from the input config
-    """
 
     def __init__(self, optimizer, config) -> None:
         self.optimizer = optimizer
@@ -126,7 +95,6 @@ class LRScheduler:
         self.scheduler_type = aii(self.config["scheduler"], str)
         self.scheduler_params = self.config["scheduler_params"].copy()
 
-        # Use `LambdaLR` for multi-step and cosine learning rate
         if self.scheduler_type == "LambdaLR":
             scheduler_lambda_fn = None
             self.lambda_type = self.scheduler_params["lambda_type"]
@@ -155,7 +123,6 @@ class LRScheduler:
             self.scheduler.step()
 
     def filter_kwargs(self, config):
-        # adapted from https://stackoverflow.com/questions/26515595/
         sig = inspect.signature(self.scheduler)
         filter_keys = [
             param.name

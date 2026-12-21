@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""用 eq2_31M_ec4_allmd.pt 的 Equiformer 能量头，在验证集和测试集上计算 MAE / R^2。
-
-预测值是 energy_block 反归一化后的 E_eq，不使用 PredHead、仿射标定或文本分支。
-测试集 LMDB 没有能量标签时，该集合的 MAE / R^2 留空。
-
-    CUDA_VISIBLE_DEVICES=3 python scripts/infer_equiformer_energy.py \\
-        --config configs/equiformer_energy_infer.yaml
-"""
 
 from __future__ import annotations
 

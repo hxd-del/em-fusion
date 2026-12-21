@@ -1,19 +1,3 @@
-"""
-trainer.py
-----------
-PyTorch Lightning 训练模块（LightningModule）。
-
-默认两阶段（v3 起不再进入 Phase 3 全量解冻）：
-  Phase 1 (Epoch 0-3):  MatBERT 全冻结，收敛投影 / 融合 / 预测头
-  Phase 2 (Epoch 3+):   只解冻 MatBERT 后 4 层；对齐损失仅当 align_beta>0
-
-set_training_phase(3) 仍可手动调用，默认 PHASE_SCHEDULE 不会走到。
-
-使用：
-    trainer = pl.Trainer(max_epochs=50, ...)
-    pl_model = EMFusionLightningModule(model, config, full_config=full_config)
-    trainer.fit(pl_model, train_loader, val_loader)
-"""
 
 from __future__ import annotations
 
@@ -32,12 +16,7 @@ from .epoch_log import collect_epoch_row, write_epoch_artifacts, write_metrics_c
 from ..models.em_fusion import EMFusionModel
 
 
-# ---------------------------------------------------------------------------
-# 辅助函数
-# ---------------------------------------------------------------------------
-
 def _flatten_config(d: dict, prefix: str = "") -> dict:
-    """递归展平嵌套字典，使用 '.' 连接键名。"""
     result = {}
     for k, v in d.items():
         full_key = f"{prefix}.{k}" if prefix else k
@@ -49,14 +28,8 @@ def _flatten_config(d: dict, prefix: str = "") -> dict:
 
 
 def _build_hparams(training_cfg: dict, full_config: dict | None = None) -> dict:
-    """
-    构建用于 save_hyperparameters 的扁平参数字典。
-
-    包含：训练参数 + 模型配置 + 数据配置 + 运行标识 + 辅助信息。
-    """
     hparams = {}
 
-    # ── 运行标识 ──
     if full_config:
         hparams["_run_name"] = full_config.get("run_name", "unknown")
         hparams["_config_file"] = full_config.get("_config_file", "unknown")
@@ -64,12 +37,10 @@ def _build_hparams(training_cfg: dict, full_config: dict | None = None) -> dict:
         hparams["_description"] = _describe_run(full_config)
         hparams["_timestamp"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        # 展平 model / data 配置
         for section in ["model", "data"]:
             if section in full_config:
                 hparams.update(_flatten_config(full_config[section], section))
 
-        # 模型实际状态（运行时检测）
         text_only = full_config.get("model", {}).get("text_only", False)
         if text_only:
             hparams["_model_mode"] = "text_only"
@@ -77,22 +48,19 @@ def _build_hparams(training_cfg: dict, full_config: dict | None = None) -> dict:
             hparams["_model_mode"] = "geo_only"
         else:
             hparams["_model_mode"] = "multimodal"
-        hparams["_energy_block_loaded"] = "unknown"  # 由 LightningModule 补充
+        hparams["_energy_block_loaded"] = "unknown"
         val_sets = full_config.get("data", {}).get("val_sets", [])
         if isinstance(val_sets, list) and val_sets:
             hparams["_val_sets"] = [s.get("name", f"val_{i}") for i, s in enumerate(val_sets)]
 
-    # ── 训练参数（展平）──
     hparams.update(_flatten_config(training_cfg, "training"))
 
-    # ── 对齐损失（独立标记，方便快速识别）──
     hparams["_align_enabled"] = training_cfg.get("align_beta", 0.0) > 0
 
     return hparams
 
 
 def _describe_run(full_config: dict) -> str:
-    """生成运行描述字符串。"""
     model = full_config.get("model", {})
     parts = []
     if model.get("text_only", False):
@@ -128,12 +96,10 @@ def compute_ewt(
     target: torch.Tensor,
     threshold: float = 0.1,
 ) -> torch.Tensor:
-    """Energy within Threshold：误差在 threshold eV 内的样本比例"""
     return ((pred - target).abs() < threshold).float().mean()
 
 
 def keep_only_best_checkpoint(ckpt_dir: str | Path, best_path: str | None) -> Path | None:
-    """只保留一份 best.ckpt，删除 last 与其它 epoch 文件/空目录。"""
     ckpt_dir = Path(ckpt_dir)
     if not ckpt_dir.is_dir():
         return None
@@ -172,7 +138,6 @@ def keep_only_best_checkpoint(ckpt_dir: str | Path, best_path: str | None) -> Pa
 
 
 def prune_lightning_log_to_best(log_dir: str | Path, monitor_key: str = "val/mae_mean") -> None:
-    """把 TensorBoard 事件收成只含 monitor 最优那一轮；hparams.yaml / metrics.csv / SVG 不动。"""
     log_dir = Path(log_dir)
     if not log_dir.is_dir():
         return
@@ -211,7 +176,6 @@ def prune_lightning_log_to_best(log_dir: str | Path, monitor_key: str = "val/mae
                 match = ev
                 break
         if match is None:
-            # 个别 tag 步数对不齐时，取同一 epoch 最近的点
             nearest = min(ea.Scalars(tag), key=lambda e: abs(e.step - best_step))
             match = nearest
         kept[tag] = (match.step, float(match.value))
@@ -234,21 +198,8 @@ def prune_lightning_log_to_best(log_dir: str | Path, monitor_key: str = "val/mae
     )
 
 
-# ---------------------------------------------------------------------------
-# Lightning 模块
-# ---------------------------------------------------------------------------
-
 class EMFusionLightningModule(pl.LightningModule):
-    """
-    EM-Fusion PyTorch Lightning 训练模块。
 
-    参数
-    ----
-    model  : EMFusionModel 实例
-    config : 配置字典（见 em_fusion_full.yaml）
-    """
-
-    # 默认只走 Phase 1→2。Phase 3（unfreeze_all）由 v56 证实会把 Δ_text 撑爆。
     PHASE_SCHEDULE = {
         1: {"epoch_start": 0, "epoch_end": 3},
         2: {"epoch_start": 3, "epoch_end": 10**9},
@@ -261,14 +212,6 @@ class EMFusionLightningModule(pl.LightningModule):
         full_config: dict | None = None,
         val_set_names: list[str] | None = None,
     ):
-        """
-        参数
-        ----
-        model         : EMFusionModel 实例
-        config        : 训练参数字典（config['training'] 的子集或全量）
-        full_config   : 完整配置字典（含 model/data/run 信息，用于丰富 hparams 日志）
-        val_set_names : 多个验证集名称列表（与验证 DataLoader 顺序一一对应）
-        """
         super().__init__()
         self.model = model
         self.config = config
@@ -277,13 +220,10 @@ class EMFusionLightningModule(pl.LightningModule):
         self._text_only = getattr(model, "text_only", False)
         self.val_set_names = val_set_names or []
 
-        # 单模态模式下不存在跨模态对齐；对齐只跟 align_beta>0，不再被 phase 强行打开
         self._align_supported = not (self._geo_only or self._text_only)
 
-        # Huber 的 δ 以模型的 res_std 为单位（详见 losses.HuberLoss）
         norm_scale = float(getattr(model, "res_std", torch.tensor(1.0)))
         geo_aux_lambda = float(config.get("geo_aux_lambda", 0.0))
-        # Geo-Only / Text-Only / v1 融合路径没有独立残差头，强制 λ=0
         if not getattr(model, "use_residual_fusion", False):
             geo_aux_lambda = 0.0
         self.criterion = EMFusionLoss(
@@ -295,39 +235,25 @@ class EMFusionLightningModule(pl.LightningModule):
             geo_aux_lambda=geo_aux_lambda,
         )
 
-        # 从头训练时 MatBERT 没有预训练权重，不再按 Phase 1 冻住。
         self._scratch = not getattr(model, "load_pretrained", True)
         if self._align_supported and not self._scratch:
             self.model.set_training_phase(1)
 
-        # 构建丰富的 hparams 用于日志识别
         hparams = _build_hparams(config, full_config)
-        # 补充运行时检测的信息
         if not self._text_only:
             hparams["_energy_block_loaded"] = getattr(model.geo_branch, "_has_energy_block", False)
         else:
             hparams["_energy_block_loaded"] = False
         hparams["_param_count"] = model.count_parameters()
         self.save_hyperparameters(hparams)
-        # 只把 monitor 刷新时的验证指标写入 hparams，避免末轮冒充 best
         self._best_monitor = float("inf")
         self._best_snapshot: dict | None = None
         self._epoch_history: list[dict] = []
 
-    # ------------------------------------------------------------------
-    # 阶段切换（在 on_train_epoch_start 中调用）
-    # ------------------------------------------------------------------
 
     def _update_phase(self, epoch: int, force: bool = False):
-        """
-        按 epoch 同步训练相位与对齐损失开关。
-
-        force=True 用于 fit 开始时的一次性同步：从 checkpoint 中途 resume 时
-        current_phase 仍是初始值 1，若只在「相位发生变化」时才应用，
-        解冻状态与 use_align 就可能与实际 epoch 不一致。
-        """
         if not self._align_supported or getattr(self, "_scratch", False):
-            return  # Geo-Only / Text-Only，或从头训练时不切换冻结阶段
+            return
 
         new_phase = 2
         for phase, sched in self.PHASE_SCHEDULE.items():
@@ -338,7 +264,6 @@ class EMFusionLightningModule(pl.LightningModule):
         if force or new_phase != self.current_phase:
             self.current_phase = new_phase
             self.model.set_training_phase(new_phase)
-            # 对齐只跟 β，不跟 phase：v2/v3 默认 align_beta=0
             self.criterion.use_align = self._align_supported and self.criterion.beta > 0
             print(
                 f"[Trainer] Phase {new_phase} (epoch {epoch}), "
@@ -352,7 +277,6 @@ class EMFusionLightningModule(pl.LightningModule):
         self._update_phase(self.current_epoch)
 
     def on_train_end(self):
-        """训练结束后把 **best ckpt 那一轮** 的验证指标写入 hparams.yaml。"""
         import yaml
         def get_snap(k, default=None):
             if not self._best_snapshot:
@@ -391,7 +315,6 @@ class EMFusionLightningModule(pl.LightningModule):
             results[f"_result_{name}_ewt_0.1"] = get_snap(f"val/{name}/ewt_0.1")
             results[f"_result_{name}_ewt_0.5"] = get_snap(f"val/{name}/ewt_0.5")
 
-        # 写入日志目录下的 hparams.yaml（仅 rank 0）
         if not self.trainer.is_global_zero:
             return
         log_dir = None
@@ -418,7 +341,6 @@ class EMFusionLightningModule(pl.LightningModule):
         print(f"[Trainer] 已写入 {os.path.join(log_dir, 'metrics.csv')} / loss.svg / mae.svg")
 
     def on_train_epoch_end(self):
-        """每个 epoch 结束打印简洁汇总（含多个验证集各自结果）。"""
         logs = self.trainer.callback_metrics
         def get(k):
             v = logs.get(k)
@@ -451,7 +373,6 @@ class EMFusionLightningModule(pl.LightningModule):
         self._record_epoch_row()
 
     def on_validation_epoch_end(self):
-        """四个验证集 MAE 的宏平均，作为选模型和早停指标。"""
         if not self.val_set_names:
             self._record_epoch_row()
             return
@@ -463,7 +384,6 @@ class EMFusionLightningModule(pl.LightningModule):
         self._record_epoch_row()
 
     def _record_epoch_row(self) -> None:
-        """把当前 epoch 的 train/val 指标记进 history，rank 0 同步写 CSV。"""
         if getattr(self.trainer, "sanity_checking", False):
             return
         row = collect_epoch_row(
@@ -502,7 +422,6 @@ class EMFusionLightningModule(pl.LightningModule):
         self.log(log_key, mean, prog_bar=log_key == "val/mae_mean", sync_dist=True)
 
     def _maybe_snapshot_best(self, score: float) -> None:
-        """monitor 创新低时冻结当时的验证指标，供 on_train_end 写入 hparams。"""
         if getattr(self.trainer, "sanity_checking", False):
             return
         if score >= self._best_monitor:
@@ -526,9 +445,6 @@ class EMFusionLightningModule(pl.LightningModule):
             snap[k] = float(v.detach().cpu() if torch.is_tensor(v) else v)
         self._best_snapshot = snap
 
-    # ------------------------------------------------------------------
-    # 前向步骤（训练/验证共用）
-    # ------------------------------------------------------------------
 
     def _shared_step(self, batch: dict, stage: str, dataloader_idx: int = 0) -> dict:
         graph = batch["graph"]
@@ -537,7 +453,6 @@ class EMFusionLightningModule(pl.LightningModule):
         true_energy = batch["energy"]
         cached_feat = batch.get("cached_text_feat", None)
 
-        # 前向
         out = self.model(
             graph_batch=graph,
             input_ids=input_ids,
@@ -546,7 +461,6 @@ class EMFusionLightningModule(pl.LightningModule):
             text_complete=batch.get("text_complete", None),
         )
 
-        # 损失
         loss_dict = self.criterion(
             pred_energy=out["energy"],
             true_energy=true_energy,
@@ -555,7 +469,6 @@ class EMFusionLightningModule(pl.LightningModule):
             pred_energy_geo=out.get("energy_geo"),
         )
 
-        # 指标
         mae = compute_mae(out["energy"], true_energy)
         ewt_01 = compute_ewt(out["energy"], true_energy, 0.1)
         ewt_05 = compute_ewt(out["energy"], true_energy, 0.5)
@@ -571,7 +484,6 @@ class EMFusionLightningModule(pl.LightningModule):
             self.log(key, value, on_step=on_step, on_epoch=True, prog_bar=prog_bar,
                      sync_dist=is_val, batch_size=bs, add_dataloader_idx=False)
 
-        # ── 训练阶段：固定 train/ 前缀 ──
         if stage == "train":
             _log("train/loss", loss_dict["total"], prog_bar=True)
             _log("train/mae", mae, prog_bar=True)
@@ -590,7 +502,6 @@ class EMFusionLightningModule(pl.LightningModule):
                 _log("train/text_keep", out["text_keep"].mean())
             return {"loss": loss_dict["total"], "mae": mae}
 
-        # ── 验证/测试阶段：按验证集名分集记录 + 主验证集沿用 val/ 前缀 ──
         val_name = self._get_val_name(dataloader_idx)
         named_prefix = f"{stage}/{val_name}" if val_name else stage
 
@@ -605,7 +516,6 @@ class EMFusionLightningModule(pl.LightningModule):
         if "text_delta" in out:
             _log(f"{named_prefix}/text_delta_abs", out["text_delta"].abs().mean())
 
-        # 主验证集（dataloader_idx==0）同时记录到 val/ 前缀，保持 checkpoint 监控兼容
         if dataloader_idx == 0:
             _log("val/loss", loss_dict["total"], prog_bar=True)
             _log("val/mae", mae, prog_bar=True)
@@ -619,7 +529,6 @@ class EMFusionLightningModule(pl.LightningModule):
         return {"loss": loss_dict["total"], "mae": mae}
 
     def _get_val_name(self, dataloader_idx: int) -> str | None:
-        """由验证 DataLoader 索引得到验证集名称。"""
         if not self.val_set_names:
             return None
         if dataloader_idx < len(self.val_set_names):
@@ -635,9 +544,6 @@ class EMFusionLightningModule(pl.LightningModule):
     def test_step(self, batch: dict, batch_idx: int, dataloader_idx: int = 0):
         self._shared_step(batch, "test", dataloader_idx=dataloader_idx)
 
-    # ------------------------------------------------------------------
-    # 优化器（分层学习率）
-    # ------------------------------------------------------------------
 
     def configure_optimizers(self):
         cfg = self.config
@@ -645,10 +551,8 @@ class EMFusionLightningModule(pl.LightningModule):
 
         param_groups = []
         weight_decay = cfg.get("weight_decay", 1e-2)
-        # 缺省与 weight_decay 相同，旧配置的 backbone 衰减不变。
         wd_equiformer = cfg.get("wd_equiformer", weight_decay)
 
-        # EquiformerV2 Backbone（text_only 模式不加载）
         if not is_text_only:
             param_groups += [
                 {
@@ -668,7 +572,6 @@ class EMFusionLightningModule(pl.LightningModule):
                     "weight_decay": weight_decay,
                     "name": "equiformer_proj",
                 })
-            # multi 池化的注意力权重原先不在优化器里，一直停在随机初始化。
             attn_score = getattr(self.model.geo_branch, "attn_score", None)
             if attn_score is not None:
                 attn_params = [p for p in attn_score.parameters() if p.requires_grad]
@@ -692,14 +595,12 @@ class EMFusionLightningModule(pl.LightningModule):
 
         if not self._geo_only or is_text_only:
             param_groups += [
-                # MatBERT BERT 主体
                 {
                     "params": self.model.text_branch.bert.parameters(),
                     "lr": cfg.get("lr_matbert", 5e-6),
                     "weight_decay": weight_decay,
                     "name": "matbert",
                 },
-                # MatBERT 投影头
                 {
                     "params": self.model.text_branch.projection.parameters(),
                     "lr": cfg.get("lr_fusion", 1e-4),
@@ -708,7 +609,6 @@ class EMFusionLightningModule(pl.LightningModule):
                 },
             ]
 
-            # 融合模块（text_only 模式不加载）
             if not is_text_only:
                 param_groups.append({
                     "params": self.model.fusion.parameters(),
@@ -717,8 +617,6 @@ class EMFusionLightningModule(pl.LightningModule):
                     "name": "fusion",
                 })
 
-        # 预测头 + 文本残差头；仿射标定不加 weight decay。
-        # 关掉不变头时 pred_head 已冻结，不要放进优化器。
         head_params = [p for p in self.model.pred_head.parameters() if p.requires_grad]
         if getattr(self.model, "delta_head", None) is not None:
             head_params += [p for p in self.model.delta_head.parameters() if p.requires_grad]

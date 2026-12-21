@@ -1,8 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -15,20 +10,6 @@ from .radial_basis import GaussianBasis, RadialBasis
 
 
 class CircularBasisLayer(torch.nn.Module):
-    """
-    2D Fourier Bessel Basis
-
-    Arguments
-    ---------
-    num_spherical: int
-        Number of basis functions. Controls the maximum frequency.
-    radial_basis: RadialBasis
-        Radial basis function.
-    cbf: dict
-        Name and hyperparameters of the circular basis function.
-    scale_basis: bool
-        Whether to scale the basis values for better numerical stability.
-    """
 
     def __init__(
         self,
@@ -59,31 +40,16 @@ class CircularBasisLayer(torch.nn.Module):
             raise ValueError(f"Unknown cosine basis function '{cbf_name}'.")
 
     def forward(self, D_ca, cosφ_cab):
-        rad_basis = self.radial_basis(D_ca)  # (num_edges, num_radial)
-        cir_basis = self.cosφ_basis(cosφ_cab)  # (num_triplets, num_spherical)
+        rad_basis = self.radial_basis(D_ca)
+        cir_basis = self.cosφ_basis(cosφ_cab)
 
         if self.scale_basis:
             cir_basis = self.scale_cbf(cir_basis)
 
         return rad_basis, cir_basis
-        # (num_edges, num_radial), (num_triplets, num_spherical)
 
 
 class SphericalBasisLayer(torch.nn.Module):
-    """
-    3D Fourier Bessel Basis
-
-    Arguments
-    ---------
-    num_spherical: int
-        Number of basis functions. Controls the maximum frequency.
-    radial_basis: RadialBasis
-        Radial basis functions.
-    sbf: dict
-        Name and hyperparameters of the spherical basis function.
-    scale_basis: bool
-        Whether to scale the basis values for better numerical stability.
-    """
 
     def __init__(
         self,
@@ -130,10 +96,8 @@ class SphericalBasisLayer(torch.nn.Module):
     def forward(self, D_ca, cosφ_cab, θ_cabd):
         rad_basis = self.radial_basis(D_ca)
         sph_basis = self.spherical_basis(cosφ_cab, θ_cabd)
-        # (num_quadruplets, num_spherical**2)
 
         if self.scale_basis:
             sph_basis = self.scale_sbf(sph_basis)
 
         return rad_basis, sph_basis
-        # (num_edges, num_radial), (num_quadruplets, num_spherical**2)

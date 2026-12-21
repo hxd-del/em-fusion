@@ -1,21 +1,8 @@
-"""
-train.py
------------------
-EM-Fusion 训练入口 —— CatBERT 三段范式文本（parquet）+ OC20 LMDB 几何。
-
-文本分支输入由 data.train_100k.parquet 提供（CatBERT 三段范式：
-    吸附质 [SEP] 体相化学式+米勒指数 [SEP] [吸附原子+结合原子+位型] [近邻表面原子]），
-通过 sid 与 LMDB 中的几何数据关联。
-
-使用方式：
-    python scripts/train.py --config configs/em_fusion.yaml
-"""
 
 import argparse
 import warnings
 from pathlib import Path
 
-# transformers 旧 PyTorch pytree API；与训练无关，屏蔽刷屏
 warnings.filterwarnings(
     "ignore",
     message=r".*_register_pytree_node.*deprecated.*",
@@ -24,7 +11,7 @@ warnings.filterwarnings(
 
 import yaml
 import torch
-import torch._dynamo  # noqa: F401   # 供 compile 分支设置 suppress_errors
+import torch._dynamo
 import pytorch_lightning as pl
 from pytorch_lightning.callbacks import (
     ModelCheckpoint,
@@ -46,7 +33,6 @@ from em_fusion.dataset.em_dataset import EMFusionDataset, collate_fn, lmdb_worke
 
 
 class MinEpochEarlyStopping(EarlyStopping):
-    """patience 计数在 min_epochs 之前不生效，避免四套均值抖动过早掐死几何头。"""
 
     def __init__(self, min_epochs: int = 0, **kwargs):
         super().__init__(**kwargs)
@@ -60,9 +46,8 @@ class MinEpochEarlyStopping(EarlyStopping):
 
 
 def _setup_acceleration(config: dict):
-    """A800 加速设置。"""
     if config["training"].get("precision", "32") in ("bf16-mixed", "16-mixed"):
-        torch.set_float32_matmul_precision("high")   # TF32 加速
+        torch.set_float32_matmul_precision("high")
     torch.backends.cudnn.benchmark = True
     torch.backends.cudnn.allow_tf32 = True
 
@@ -83,12 +68,6 @@ def _load_module_prefix(module, sd: dict, prefix: str, label: str) -> int:
 
 
 def load_backbone_init(model, ckpt_path: str) -> None:
-    """载入已训过的 Equiformer backbone 和仿射系数 a、b。
-
-    不变预测头仍在损失里时，一并载入 PredHead 和不变读出。
-    否则这两部分保持当前初始化（G2 不使用 PredHead）。
-    energy_block 始终不覆盖，沿用本次模型自己的预训练初始化。
-    """
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     sd = ckpt["state_dict"] if isinstance(ckpt, dict) and "state_dict" in ckpt else ckpt
     n_backbone = _load_module_prefix(
@@ -122,7 +101,6 @@ def load_backbone_init(model, ckpt_path: str) -> None:
 
 
 def _dataloader_kwargs(num_workers: int, *, persistent: bool) -> dict:
-    """Linux + LMDB + CUDA：worker 必须 forkserver/spawn，不能继承父进程的 lmdb.Environment。"""
     kwargs: dict = {
         "num_workers": num_workers,
         "collate_fn": collate_fn,
@@ -155,7 +133,6 @@ def build_dataloaders(config: dict) -> tuple:
         mask_adsorbate=mask_ads,
     )
 
-    # 多个验证集：data.val_sets 列表（每项含 name / lmdb / text_parquet）
     val_sets = data_cfg.get("val_sets", [])
     if not val_sets:
         raise ValueError(
@@ -163,7 +140,6 @@ def build_dataloaders(config: dict) -> tuple:
         )
 
     num_workers = int(data_cfg.get("num_workers", 8))
-    # 4 个 val loader × 2 rank 若各开 8 worker 会常驻几十个进程，训练中闲置也占 RSS。
     val_workers = min(num_workers, 4)
 
     val_loaders = []
@@ -260,8 +236,6 @@ def main(config_path: str):
 
     monitor_metric = "val/mae_mean" if len(val_set_names) > 1 else "val/mae"
     ckpt_dir = config.get("output_dir", "./checkpoints/em_fusion")
-    # 文件名不能带 monitor 里的 '/'（val/mae_mean），否则每个 epoch 建新目录，
-    # save_top_k 删不掉旧文件夹。
     checkpoint_callback = ModelCheckpoint(
         dirpath=ckpt_dir,
         filename="em_fusion-epoch{epoch:02d}",

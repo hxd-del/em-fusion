@@ -11,9 +11,7 @@ if TYPE_CHECKING:
 from contextlib import suppress
 
 with suppress(ImportError):
-    # TODO remove this in favor of a better solution
-    # We should never be importing * from a module
-    from fairchem.experimental.foundation_models.multi_task_dataloader.transforms.data_object import *  # noqa
+    from fairchem.experimental.foundation_models.multi_task_dataloader.transforms.data_object import *
 
 
 class DataTransforms:
@@ -25,9 +23,6 @@ class DataTransforms:
             return data_object
 
         for transform_fn in self.config:
-            # TODO: Normalization information used in the trainers. Ignore here for now
-            # TODO: if we dont use them here, these should not be defined as "transforms" in the config
-            # TODO: add them as another entry under dataset, maybe "standardize"?
             if transform_fn in ("normalizer", "element_references"):
                 continue
 

@@ -1,7 +1,3 @@
-"""
-Uncompresses downloaded S2EF datasets to be used by the LMDB preprocessing
-script - preprocess_ef.py
-"""
 
 from __future__ import annotations
 

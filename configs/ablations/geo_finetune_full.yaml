@@ -1,9 +1,3 @@
-# Geo 微调 G3：全量解冻 backbone，能量公式与 G2 相同。
-#   Ê = a·E_eq + b
-# 只在 G2 四套平均落在 0.55–0.58，或仍高于 0.58 时跑。
-# OOM 时把 batch_size 降到 4，grad_accum 提到 4，乘积仍为 32。
-#
-# python scripts/train.py --config configs/ablations/geo_finetune_full.yaml
 
 seed: 42
 run_name: "geo_ft_full"

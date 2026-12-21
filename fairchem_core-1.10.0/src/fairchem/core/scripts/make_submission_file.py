@@ -1,9 +1,3 @@
-"""
-Copyright (c) Facebook, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -33,7 +27,6 @@ def write_is2re_relaxations(args) -> None:
             for system in tqdm(systems):
                 sid, _ = os.path.splitext(os.path.basename(system))
                 ids.append(str(sid))
-                # Read the last frame in the ML trajectory. Modify "-1" if you wish to modify which frame to use.
                 traj = ase.io.read(system, "-1")
                 energies.append(traj.get_potential_energy())
 
@@ -83,30 +76,6 @@ def main(args: argparse.Namespace) -> None:
 
 
 if __name__ == "__main__":
-    """
-    Create a submission file for evalAI. Ensure that for the task you are
-    submitting for you have generated results files on each of the splits:
-        OC20: id, ood_ads, ood_cat, ood_both
-        OC22: id, ood
-
-    Results file can be obtained as follows for the various tasks:
-
-    S2EF: config["mode"] = "predict"
-    IS2RE: config["mode"] = "predict"
-    IS2RS: config["mode"] = "run-relaxations" and config["task"]["write_pos"] = True
-
-    Use this script to join the results files (4 for OC20, 2 for OC22) in the format evalAI expects
-    submissions.
-
-    If writing IS2RE predictions from relaxations, paths must be directories
-    containg trajectory files. Additionally, --is2re-relaxations must be
-    provided as a command line argument.
-
-    If writing IS2RE predictions from hybrid relaxations (force only model +
-    energy only model), paths must be the .npz S2EF prediction files.
-    Additionally, --is2re-relaxations and --hybrid must be provided as a
-    command line argument.
-    """
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--id", help="Path to ID results. Required for OC20 and OC22.")

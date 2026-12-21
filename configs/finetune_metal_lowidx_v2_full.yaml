@@ -1,14 +1,3 @@
-# 全参数微调配置：解冻所有参数（几何 backbone + energy_block + MatBERT 全量 + 融合 + 头 + 仿射），
-# 在 geo_text_residual_460k 完整权重基础上，用 metal_lowidx_v2 子集做全量微调。
-#
-# 与 finetune_metal_lowidx_v2.yaml（冻结几何、只训文本路径）的区别：
-#   - full_finetune: true  → 全参数反传
-#   - freeze_equiformer / freeze_energy_block 都关，去掉 freeze_geo_trunk
-#   - 内存：几何 + MatBERT 同时反传，batch 必须降到 4（每卡），grad_accum 补足有效 batch
-#   - lr：几何走 geo 微调那套小学习率（1e-5），防破坏预训练表示
-#   - geo_aux_lambda 恢复 1.0（几何可训后 Huber(Ê_geo, y) 重新有梯度）
-#
-# CUDA_VISIBLE_DEVICES=0,1 python scripts/finetune.py --config configs/finetune_metal_lowidx_v2_full.yaml
 
 seed: 42
 run_name: "finetune_metal_lowidx_v2_full"
@@ -39,7 +28,7 @@ data:
 model:
   use_text_branch:  true
   text_only:        false
-  load_pretrained:  true          # 构造时按 eq2_31M 建几何（归一化常量正确）；full_finetune 会关掉调度
+  load_pretrained:  true
   matbert_name:     "matBert/matbert-base-uncased"
   eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
   fused_dim:        256
@@ -47,11 +36,11 @@ model:
   dropout:          0.1
   geo_pool_mode:    "multi"
   geo_max_degree:   2
-  freeze_equiformer: false        # 解冻 backbone
+  freeze_equiformer: false
   num_unfrozen_blocks: 2
   finetune_checkpoint: "checkpoints/geo_text_residual_460k/best.ckpt"
-  full_finetune:    true          # 全参数解冻（含 MatBERT 全量，关 Phase 调度）
-  freeze_energy_block: false       # 解冻 energy_block（E_eq 也参与反传）
+  full_finetune:    true
+  freeze_energy_block: false
   use_invariant_head: true
   use_residual_fusion: true
   text_dropout:     0.3
@@ -65,21 +54,21 @@ model:
 
 training:
   max_epochs:    20
-  batch_size:    4               # 全参数反传（几何 + MatBERT）每卡只能 4；有效 batch = 4×2×16 = 128
+  batch_size:    4
   num_gpus:      2
   precision:     "bf16-mixed"
-  lr_equiformer: 1.0e-5          # 几何走 geo 微调的小学习率，防破坏预训练表示
+  lr_equiformer: 1.0e-5
   lr_energy_block: 1.0e-5
-  lr_matbert:    5.0e-6          # MatBERT 109M 全量解冻，保持小学习率防灾难遗忘
+  lr_matbert:    5.0e-6
   lr_fusion:     5.0e-5
   lr_min:        1.0e-6
   weight_decay:  1.0e-2
-  wd_equiformer: 0.0             # backbone 不加衰减（沿用 geo 微调）
+  wd_equiformer: 0.0
   grad_clip:     1.0
   grad_accum:    16
   min_epochs:    5
   early_stop_patience: 8
-  geo_aux_lambda: 1.0            # 几何可训后，Huber(Ê_geo, y) 重新有梯度，防残差带浅主干
+  geo_aux_lambda: 1.0
   huber_delta:   1.0
   align_beta:    0.0
   temperature:   0.07

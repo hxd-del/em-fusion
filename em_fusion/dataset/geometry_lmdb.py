@@ -1,4 +1,3 @@
-"""只读 OC20 LMDB 几何，用于 Equiformer 能量训练和推理。"""
 
 from __future__ import annotations
 
@@ -29,7 +28,6 @@ def resolve_path(path: str) -> Path:
 
 
 class GeometryEnergyDataset(Dataset):
-    """只读 LMDB 几何。有 y_relaxed / y_init 时一并返回，没有则为 NaN。"""
 
     def __init__(self, lmdb_path: str):
         self.lmdb_path = resolve_path(lmdb_path)

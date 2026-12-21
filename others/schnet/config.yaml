@@ -1,8 +1,3 @@
-# 随机初始化 SchNet。不加载任何权重。
-# 宽度、层数、截断半径用 SchNetWrap 的默认值。
-# 有效 batch = 16 × 4 × 4 = 256。
-#
-# CUDA_VISIBLE_DEVICES=4,7 python others/schnet/train.py
 
 seed: 42
 run_name: schnet_is2re_460k

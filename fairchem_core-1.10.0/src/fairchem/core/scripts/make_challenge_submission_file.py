@@ -1,13 +1,3 @@
-"""
-Copyright (c) Facebook, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-
-
-ONLY for use in the NeurIPS 2021 Open Catalyst Challenge. For all other submissions
-please use make_submission_file.py.
-"""
 
 from __future__ import annotations
 
@@ -77,27 +67,6 @@ def main(args: argparse.Namespace) -> None:
 
 
 if __name__ == "__main__":
-    """
-    Create a submission file for the NeurIPS 2021 Open Catalyst Challenge.
-
-    Results file can be obtained as follows for the various tasks:
-
-    S2EF: config["mode"] = "predict"
-    IS2RE: config["mode"] = "predict"
-    IS2RS: config["mode"] = "run-relaxations" and config["task"]["write_pos"] = True
-
-    Use this script to write your results files in the format evalAI expects
-    submissions.
-
-    If writing IS2RE predictions from relaxations, the path specified must be a
-    directory containg trajectory (.traj) files. Additionally, --is2re-relaxations must be
-    provided as a command line argument.
-
-    If writing IS2RE predictions from hybrid relaxations (force only model +
-    energy only model), paths must be the .npz S2EF prediction files.
-    Additionally, --is2re-relaxations and --hybrid must be provided as a
-    command line argument.
-    """
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--path", help="Path to results")

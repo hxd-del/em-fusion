@@ -1,36 +1,3 @@
-"""
-filter_subset.py
-----------------
-从 460k 全量筛出「金属 + 低指数面 + 吸附物<=3元素 + 位点非空」的干净子集，
-并把训练集文本换成用初始结构重建的无泄漏版本。
-
-筛选规则（默认值即当前要求）
-============================
-1. 催化剂只保留 18 种过渡/贵金属及其合金：
-   Fe Co Ni Cu Ru Rh Pd Ag Pt Au Ir Ti V Cr Mn Zn Mo W
-   化学式里出现任一非白名单元素（S/P/Si/Se/Al/Ga/Hf/Zr/Y/Sn/Te/... ，
-   以及氧化物、硫化物、磷化物、硅化物、氮化物、氢化物）就整条丢弃。
-2. 晶面只保留低指数面：max(|h|,|k|,|l|) <= 1，
-   即 (100)(010)(001)(110)(101)(011)(111) 及带负号的等价写法。
-3. 吸附物元素种类 <= 3。
-4. 位点段近邻表面元素非空（剔除 18.3 万条脱附/未找到位点的样本）。
-5. 训练集位点段改用 pos（初始结构）重建，消除「空段=弱吸附」的标签泄漏，
-   与四个 val_*_init 集的文本口径保持一致。
-
-输出
-====
-data/subset/metal_lowidx/
-    train.parquet / val_*.parquet   （sid / string / y_relaxed / text_complete）
-    REPORT.txt
-    sids.txt
-
-用法
-====
-    python scripts/filter_subset.py                      # 默认规则 + 重建（推荐）
-    python scripts/filter_subset.py --no-rebuild         # 跳过重建，只筛
-    python scripts/filter_subset.py --low-index-max 2    # 放宽到 (211)(221)(210) 等
-    python scripts/filter_subset.py --dry-run            # 只打印漏斗
-"""
 
 from __future__ import annotations
 
@@ -54,7 +21,6 @@ ALLOY_SET = set(ALLOY)
 
 TRAIN_SRC = DATA / "train_460k.parquet"
 TRAIN_LMDB = DATA / "460k" / "data.lmdb"
-# name -> (文本 parquet, 对应几何 LMDB)
 VAL_SRCS = {
     "val_id": (DATA / "val_id_init.parquet", DATA / "val_id" / "data.lmdb"),
     "val_ood_ads": (DATA / "val_ood_ads_init.parquet", DATA / "val_ood_ads" / "data.lmdb"),
@@ -123,7 +89,6 @@ def apply_rules(p: pd.DataFrame, low_index_max: int, tag: str, include_nb: bool 
 
 
 def rebuild_split(p: pd.DataFrame, reader, rb, bond_tol: float) -> tuple[pd.DataFrame, dict]:
-    """用 pos（初始结构）重建第三段，返回新表与统计。"""
     stats = {"ok": 0, "fail": 0, "changed": 0, "nb_empty_after": 0}
     strings, flags = [], []
     for sid, old in zip(p["sid"], p["string"]):
@@ -203,7 +168,6 @@ def main() -> None:
     raw_train = pd.read_parquet(TRAIN_SRC)
     p_tr = parse(raw_train)
 
-    # 顺序：元素/晶面/吸附物（不依赖几何） -> 用 pos 重建第三段 -> 再判近邻非空
     cand, funnel = apply_rules(p_tr, args.low_index_max, "train", include_nb=args.no_rebuild)
     kept: dict[str, pd.DataFrame] = {}
     stats, n_ok = None, len(cand)
@@ -256,7 +220,6 @@ def main() -> None:
         L.extend(composition(kp, name, None if name == "train" else nref))
         A("")
 
-    # 标签偏移提示
     A("----- 口径提示 -----")
     A("  · 顺序为「先重建、后筛近邻」：第四条规则在 pos 文本上判定，")
     A("    不依赖弛豫结果，避免了按弛豫是否脱附挑样本的选择偏差。")

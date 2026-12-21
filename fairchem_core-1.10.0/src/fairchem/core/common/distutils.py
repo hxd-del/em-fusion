@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -43,7 +37,6 @@ def setup(config) -> None:
                 )
                 config["init_method"] = "tcp://{host}:{port}".format(
                     host=hostnames.split()[0].decode("utf-8"),
-                    # a fixed DISTRIBUTED_PORT works if a full node is used, otherwise we can get port clashes
                     port=get_free_port()
                     if config["world_size"] == 1
                     else DISTRIBUTED_PORT,
@@ -72,19 +65,13 @@ def setup(config) -> None:
                     f"Init: {config['init_method']}, {config['world_size']}, {config['rank']}"
                 )
 
-                # ensures GPU0 does not have extra context/higher peak memory
                 logging.info(
                     f"local rank: {config['local_rank']}, visible devices: {os.environ['CUDA_VISIBLE_DEVICES']}"
                 )
 
-                # In the new hydra runners, we setup the device for each rank as either cuda:0 or cpu
-                # after this point, the local rank should either be using "cpu" or "cuda"
                 if config.get("use_cuda_visibile_devices"):
                     assign_device_for_local_rank(config["cpu"], config["local_rank"])
                 else:
-                    # in the old code, all ranks can see all devices but need to be assigned a device equal to their local rank
-                    # this is dangerous and should be deprecated, however, FSDP still requires backwards compatibility with
-                    # initializing this way for now so we need to keep it
                     torch.cuda.set_device(config["local_rank"])
 
                 dist.init_process_group(
@@ -94,9 +81,9 @@ def setup(config) -> None:
                     rank=config["rank"],
                     timeout=timeout,
                 )
-            except subprocess.CalledProcessError as e:  # scontrol failed
+            except subprocess.CalledProcessError as e:
                 raise e
-            except FileNotFoundError:  # Slurm is not installed
+            except FileNotFoundError:
                 pass
     elif config["summit"]:
         world_size = int(os.environ["OMPI_COMM_WORLD_SIZE"])
@@ -110,7 +97,6 @@ def setup(config) -> None:
         os.environ["MASTER_PORT"] = "23456"
         os.environ["WORLD_SIZE"] = os.environ["OMPI_COMM_WORLD_SIZE"]
         os.environ["RANK"] = os.environ["OMPI_COMM_WORLD_RANK"]
-        # NCCL and MPI initialization
         dist.init_process_group(
             backend="nccl",
             rank=world_rank,
@@ -128,9 +114,6 @@ def setup(config) -> None:
         if config.get("use_cuda_visibile_devices"):
             assign_device_for_local_rank(config["cpu"], config["local_rank"])
         elif torch.cuda.is_available():
-            # in the old code, all ranks can see all devices but need to be assigned a device equal to their local rank
-            # this is dangerous and should be deprecated, however, FSDP still requires backwards compatibility with
-            # initializing this way for now so we need to keep it
             torch.cuda.set_device(config["local_rank"])
         dist.init_process_group(
             backend=config["distributed_backend"],
@@ -221,7 +204,6 @@ def all_gather(data, group=dist.group.WORLD, device=None) -> list[torch.Tensor]:
 
 
 def gather_objects(data: T, group: dist.ProcessGroup = dist.group.WORLD) -> list[T]:
-    """Gather a list of pickleable objects into rank 0"""
     if get_world_size() == 1:
         return [data]
 
@@ -234,7 +216,6 @@ def assign_device_for_local_rank(cpu: bool, local_rank: int):
     if cpu:
         os.environ[CURRENT_DEVICE_STR] = "cpu"
     else:
-        # assert the cuda device to be the local rank
         os.environ[CURRENT_DEVICE_STR] = "cuda"
         os.environ["CUDA_VISIBLE_DEVICES"] = str(local_rank)
 

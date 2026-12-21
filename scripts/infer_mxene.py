@@ -1,25 +1,3 @@
-"""
-infer_mxene.py
-------------------
-对 oc20dense 子集（如 oc20dense40k）用 EM-Fusion checkpoint 做推理，
-按样本把 loss / mae 写到 CSV。
-
-数据格式（与训练 data/460k/data.lmdb 不同）：
-  - 文本 parquet：列 sid / string / y_relaxed（无 text_complete，按 "[] []" 推断）
-  - 几何 LMDB：键为 str(sid)（不是索引），记录是 PyG 2.x Data 对象（pos/cell/atomic_numbers/tags/fixed/...）
-
-模型重建：从 checkpoint 的 hyper_parameters 读全部 model.* / data.* 配置，
-重建与训练完全一致的架构（含 use_ebase / use_residual_fusion / geo_pool_mode 等），
-再用 strict load 载入 model.* 权重。因此不依赖 config yaml，也不会因默认值不符而键不匹配。
-
-用法（equiformer_v3 conda 环境）：
-    CUDA_VISIBLE_DEVICES=0 python scripts/infer_mxene.py \
-        --ckpt checkpoints/finetune_metal_lowidx_v2_full/best.ckpt \
-        --lmdb data/her_mxene/HER_MXene.lmdb \
-        --parquet data/HER_MXene.parquet \
-        --out results/HER_MXene_predictions.csv \
-        --batch-size 2
-"""
 
 from __future__ import annotations
 
@@ -47,12 +25,7 @@ from em_fusion.models.em_fusion import EMFusionModel
 from em_fusion.dataset.em_dataset import parse_graph, mask_adsorbate_segment, collate_fn
 
 
-# ---------------------------------------------------------------------------
-# 数据
-# ---------------------------------------------------------------------------
-
 class DenseDataset(Dataset):
-    """oc20dense 子集：parquet 文本 + sid 键控 LMDB 几何。"""
 
     def __init__(
         self,
@@ -66,7 +39,6 @@ class DenseDataset(Dataset):
         self.sids = [int(s) for s in df["sid"].tolist()]
         self.strings = df["string"].astype(str).tolist()
         self.targets = df["y_relaxed"].astype(float).tolist()
-        # 无 text_complete 列时按 "[吸附段] [近邻段]" 是否都空推断
         self.text_complete = [0.0 if "[] []" in s else 1.0 for s in self.strings]
 
         self.tokenizer = tokenizer
@@ -83,7 +55,6 @@ class DenseDataset(Dataset):
         with self.env.begin() as txn:
             rec = pickle.loads(txn.get(str(sid).encode()))
 
-        # PyG 2.x Data -> dict，交给 parse_graph 统一做 cell squeeze / tags 默认
         rec_dict = {
             "pos": rec.pos,
             "cell": rec.cell,
@@ -112,13 +83,8 @@ class DenseDataset(Dataset):
         }
 
 
-# ---------------------------------------------------------------------------
-# 模型重建
-# ---------------------------------------------------------------------------
-
 def build_model_from_hparams(hp: dict) -> EMFusionModel:
-    """从 checkpoint hyper_parameters（扁平 model.* 键）重建模型。"""
-    m = lambda k, d=None: hp.get(f"model.{k}", d)  # noqa: E731
+    m = lambda k, d=None: hp.get(f"model.{k}", d)
     model = EMFusionModel(
         fused_dim=int(m("fused_dim", 256)),
         matbert_name=m("matbert_name", "matBert/matbert-base-uncased"),
@@ -159,7 +125,6 @@ def load_model(ckpt_path: str, device: torch.device):
 
     model = build_model_from_hparams(hp)
 
-    # 只取 model.* 权重（去掉 Lightning 前缀）
     trained_sd = {k[len("model."):]: v for k, v in state_dict.items() if k.startswith("model.")}
     missing, unexpected = model.load_state_dict(trained_sd, strict=True)
     print(f"  state_dict: 载入 {len(trained_sd)} 个张量 | missing={len(missing)} unexpected={len(unexpected)}")
@@ -173,13 +138,9 @@ def load_model(ckpt_path: str, device: torch.device):
     return model, hp
 
 
-# ---------------------------------------------------------------------------
-# 推理
-# ---------------------------------------------------------------------------
-
 @torch.no_grad()
 def run_inference(model, dataloader, device):
-    res_std = model.res_std.detach()  # 训练 Huber 的 norm_scale
+    res_std = model.res_std.detach()
     rows = {"sid": [], "pred": [], "target": [], "error": [], "mae": [], "loss": []}
     for batch in tqdm(dataloader, desc="推理"):
         out = model(
@@ -193,22 +154,18 @@ def run_inference(model, dataloader, device):
 
         error = pred - target
         mae = error.abs()
-        # 训练 Huber（smooth-L1，delta=1，norm_scale=res_std）
         loss = res_std * F.smooth_l1_loss(pred / res_std, target / res_std, beta=1.0, reduction="none")
 
-        # 恢复每个样本的 sid：由 dataloader 的 collate 无法直接拿到，逐 batch 反查
         n = target.size(0)
         rows["pred"].extend(pred.cpu().tolist())
         rows["target"].extend(target.cpu().tolist())
         rows["error"].extend(error.cpu().tolist())
         rows["mae"].extend(mae.cpu().tolist())
         rows["loss"].extend(loss.cpu().tolist())
-        # sid 需要在 batch 里携带（见 collate 扩展）
         rows["sid"].extend(batch["sid"].tolist() if "sid" in batch else [None] * n)
     return rows
 
 
-# 扩展 collate：额外保留每个样本的 sid
 def collate_with_sid(batch):
     out = collate_fn(batch)
     out["sid"] = torch.tensor([int(b["sid"]) for b in batch], dtype=torch.long)
@@ -231,7 +188,6 @@ def main():
 
     model, hp = load_model(args.ckpt, device)
 
-    # 训练期文本口径（max_text_len / mask_adsorbate）从 hparams 读，保持与训练一致
     max_text_len = int(hp.get("data.max_text_len", 64))
     mask_adsorbate = bool(hp.get("data.mask_adsorbate", False))
     tokenizer = model.text_branch.tokenizer

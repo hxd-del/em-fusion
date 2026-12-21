@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -18,14 +12,6 @@ from fairchem.core.common.typing import assert_is_instance
 
 
 class PolynomialEnvelope(torch.nn.Module):
-    """
-    Polynomial envelope function that ensures a smooth cutoff.
-
-    Parameters
-    ----------
-        exponent: int
-            Exponent of the envelope function.
-    """
 
     def __init__(self, exponent: int) -> None:
         super().__init__()
@@ -46,12 +32,6 @@ class PolynomialEnvelope(torch.nn.Module):
 
 
 class ExponentialEnvelope(torch.nn.Module):
-    """
-    Exponential envelope function that ensures a smooth cutoff,
-    as proposed in Unke, Chmiela, Gastegger, Schütt, Sauceda, Müller 2021.
-    SpookyNet: Learning Force Fields with Electronic Degrees of Freedom
-    and Nonlocal Effects
-    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -62,16 +42,6 @@ class ExponentialEnvelope(torch.nn.Module):
 
 
 class SphericalBesselBasis(torch.nn.Module):
-    """
-    1D spherical Bessel basis
-
-    Parameters
-    ----------
-    num_radial: int
-        Controls maximum frequency.
-    cutoff: float
-        Cutoff distance in Angstrom.
-    """
 
     def __init__(
         self,
@@ -80,9 +50,7 @@ class SphericalBesselBasis(torch.nn.Module):
     ) -> None:
         super().__init__()
         self.norm_const = math.sqrt(2 / (cutoff**3))
-        # cutoff ** 3 to counteract dividing by d_scaled = d / cutoff
 
-        # Initialize frequencies at canonical positions
         self.frequencies = torch.nn.Parameter(
             data=torch.tensor(np.pi * np.arange(1, num_radial + 1, dtype=np.float32)),
             requires_grad=True,
@@ -93,25 +61,10 @@ class SphericalBesselBasis(torch.nn.Module):
             self.norm_const
             / d_scaled[:, None]
             * torch.sin(self.frequencies * d_scaled[:, None])
-        )  # (num_edges, num_radial)
+        )
 
 
 class BernsteinBasis(torch.nn.Module):
-    """
-    Bernstein polynomial basis,
-    as proposed in Unke, Chmiela, Gastegger, Schütt, Sauceda, Müller 2021.
-    SpookyNet: Learning Force Fields with Electronic Degrees of Freedom
-    and Nonlocal Effects
-
-    Parameters
-    ----------
-    num_radial: int
-        Controls maximum frequency.
-    pregamma_initial: float
-        Initial value of exponential coefficient gamma.
-        Default: gamma = 0.5 * a_0**-1 = 0.94486,
-        inverse softplus -> pregamma = log e**gamma - 1 = 0.45264
-    """
 
     def __init__(
         self,
@@ -138,25 +91,12 @@ class BernsteinBasis(torch.nn.Module):
         self.register_buffer("exp2", exp2[None, :], persistent=False)
 
     def forward(self, d_scaled) -> torch.Tensor:
-        gamma = self.softplus(self.pregamma)  # constrain to positive
+        gamma = self.softplus(self.pregamma)
         exp_d = torch.exp(-gamma * d_scaled)[:, None]
         return self.prefactor * (exp_d**self.exp1) * ((1 - exp_d) ** self.exp2)
 
 
 class RadialBasis(torch.nn.Module):
-    """
-
-    Parameters
-    ----------
-    num_radial: int
-        Controls maximum frequency.
-    cutoff: float
-        Cutoff distance in Angstrom.
-    rbf: dict = {"name": "gaussian"}
-        Basis function and its hyperparameters.
-    envelope: dict = {"name": "polynomial", "exponent": 5}
-        Envelope function and its hyperparameters.
-    """
 
     def __init__(
         self,
@@ -187,7 +127,6 @@ class RadialBasis(torch.nn.Module):
         rbf_hparams = rbf.copy()
         del rbf_hparams["name"]
 
-        # RBFs get distances scaled to be in [0, 1]
         if rbf_name == "gaussian":
             self.rbf = GaussianSmearing(
                 start=0, stop=1, num_gaussians=num_radial, **rbf_hparams
@@ -205,4 +144,4 @@ class RadialBasis(torch.nn.Module):
         d_scaled = d * self.inv_cutoff
 
         env = self.envelope(d_scaled)
-        return env[:, None] * self.rbf(d_scaled)  # (nEdges, num_radial)
+        return env[:, None] * self.rbf(d_scaled)

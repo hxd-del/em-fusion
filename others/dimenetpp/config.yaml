@@ -1,8 +1,3 @@
-# 随机初始化 DimeNet++。不加载任何权重。
-# 宽度、层数、截断半径用 DimeNetPlusPlusWrap 的默认值。
-# 有效 batch = 16 × 4 × 4 = 256。
-#
-# CUDA_VISIBLE_DEVICES=0,6 python others/dimenetpp/train.py
 
 seed: 42
 run_name: dimenetpp_is2re_460k

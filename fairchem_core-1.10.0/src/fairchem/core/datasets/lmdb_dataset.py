@@ -1,8 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -37,17 +32,6 @@ T_co = TypeVar("T_co", covariant=True)
 class LmdbDataset(BaseDataset):
     sharded: bool
 
-    r"""Dataset class to load from LMDB files containing relaxation
-    trajectories or single point computations.
-    Useful for Structure to Energy & Force (S2EF), Initial State to
-    Relaxed State (IS2RS), and Initial State to Relaxed Energy (IS2RE) tasks.
-    The keys in the LMDB must be integers (stored as ascii objects) starting
-    from 0 through the length of the LMDB. For historical reasons any key named
-    "length" is ignored since that was used to infer length of many lmdbs in the same
-    folder, but lmdb lengths are now calculated directly from the number of keys.
-    Args:
-            config (dict): Dataset configuration
-    """
 
     def __init__(self, config) -> None:
         super().__init__(config)
@@ -71,16 +55,12 @@ class LmdbDataset(BaseDataset):
                 cur_env = self.connect_db(db_path)
                 self.envs.append(cur_env)
 
-                # If "length" encoded as ascii is present, use that
                 length_entry = cur_env.begin().get("length".encode("ascii"))
                 if length_entry is not None:
                     num_entries = pickle.loads(length_entry)
                 else:
-                    # Get the number of stores data from the number of entries
-                    # in the LMDB
                     num_entries = cur_env.stat()["entries"]
 
-                # Append the keys (0->num_entries) as a list
                 self._keys.append(list(range(num_entries)))
 
             keylens = [len(k) for k in self._keys]
@@ -89,30 +69,22 @@ class LmdbDataset(BaseDataset):
         else:
             self.env = self.connect_db(self.path)
 
-            # If "length" encoded as ascii is present, use that
             length_entry = self.env.begin().get("length".encode("ascii"))
             if length_entry is not None:
                 num_entries = pickle.loads(length_entry)
             else:
-                # Get the number of stores data from the number of entries
-                # in the LMDB
                 num_entries = assert_is_instance(self.env.stat()["entries"], int)
 
             self._keys = list(range(num_entries))
             self.num_samples = num_entries
 
-        # If specified, limit dataset to only a portion of the entire dataset
-        # total_shards: defines total chunks to partition dataset
-        # shard: defines dataset shard to make visible
         self.sharded = False
         if "shard" in self.config and "total_shards" in self.config:
             self.sharded = True
             self.indices = range(self.num_samples)
-            # split all available indices into 'total_shards' bins
             self.shards = np.array_split(
                 self.indices, self.config.get("total_shards", 1)
             )
-            # limit each process to see a subset of data based off defined shard
             self.indices = self.shards[self.config.get("shard", 0)]
             self.num_samples = len(self.indices)
 
@@ -120,18 +92,14 @@ class LmdbDataset(BaseDataset):
         self.transforms = DataTransforms(self.config.get("transforms", {}))
 
     def __getitem__(self, idx: int) -> T_co:
-        # if sharding, remap idx to appropriate idx of the sharded set
         idx = self.indices[idx]
         if not self.path.is_file():
-            # Figure out which db this should be indexed from.
             db_idx = bisect.bisect(self._keylen_cumulative, idx)
-            # Extract index of element within that db.
             el_idx = idx
             if db_idx != 0:
                 el_idx = idx - self._keylen_cumulative[db_idx - 1]
             assert el_idx >= 0
 
-            # Return features.
             datapoint_pickled = (
                 self.envs[db_idx]
                 .begin()

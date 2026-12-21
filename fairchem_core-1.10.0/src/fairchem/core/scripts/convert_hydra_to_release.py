@@ -34,7 +34,6 @@ def convert_fine_tune_checkpoint(
     fine_tune_checkpoint["config"]["model"]["backbone"] = start_checkpoint_model_config[
         "backbone"
     ]
-    # if we are data only, then copy over the heads config too
     ft_data_only = "heads" not in fine_tune_checkpoint["config"]["model"]
     if ft_data_only:
         fine_tune_checkpoint["config"]["model"]["heads"] = (

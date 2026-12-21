@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -14,14 +8,6 @@ from e3nn.o3 import FromS2Grid, ToS2Grid
 
 
 class CoefficientMapping(torch.nn.Module):
-    """
-    Helper module for coefficients used to reshape l <--> m and to get coefficients of specific degree or order
-
-    Args:
-        lmax_list (list:int):   List of maximum degree of the spherical harmonics
-        mmax_list (list:int):   List of maximum order of the spherical harmonics
-        use_rotate_inv_rescale (bool):  Whether to pre-compute inverse rotation rescale matrices
-    """
 
     def __init__(
         self,
@@ -32,7 +18,6 @@ class CoefficientMapping(torch.nn.Module):
 
         self.lmax = lmax
         self.mmax = mmax
-        # Compute the degree (l) and order (m) for each entry of the embedding
         l_harmonic = torch.tensor([]).long()
         m_harmonic = torch.tensor([]).long()
         m_complex = torch.tensor([]).long()
@@ -46,7 +31,6 @@ class CoefficientMapping(torch.nn.Module):
         self.res_size = len(l_harmonic)
 
         num_coefficients = len(l_harmonic)
-        # `self.to_m` moves m components from different L to contiguous index
         to_m = torch.zeros([num_coefficients, num_coefficients])
         self.m_size = torch.zeros([self.mmax + 1]).long().tolist()
 
@@ -66,7 +50,6 @@ class CoefficientMapping(torch.nn.Module):
 
         to_m = to_m.detach()
 
-        # save tensors and they will be moved to GPU
         self.register_buffer("l_harmonic", l_harmonic, persistent=False)
         self.register_buffer("m_harmonic", m_harmonic, persistent=False)
         self.register_buffer("m_complex", m_complex, persistent=False)
@@ -74,22 +57,15 @@ class CoefficientMapping(torch.nn.Module):
 
         self.pre_compute_coefficient_idx()
 
-    # Return mask containing coefficients of order m (real and imaginary parts)
     def complex_idx(self, m, lmax, m_complex, l_harmonic):
-        """
-        Add `m_complex` and `l_harmonic` to the input arguments
-        since we cannot use `self.m_complex`.
-        """
         if lmax == -1:
             lmax = self.lmax
 
         indices = torch.arange(len(l_harmonic))
-        # Real part
         mask_r = torch.bitwise_and(l_harmonic.le(lmax), m_complex.eq(m))
         mask_idx_r = torch.masked_select(indices, mask_r)
 
         mask_idx_i = torch.tensor([]).long()
-        # Imaginary part
         if m != 0:
             mask_i = torch.bitwise_and(l_harmonic.le(lmax), m_complex.eq(-m))
             mask_idx_i = torch.masked_select(indices, mask_i)
@@ -97,9 +73,6 @@ class CoefficientMapping(torch.nn.Module):
         return mask_idx_r, mask_idx_i
 
     def pre_compute_coefficient_idx(self):
-        """
-        Pre-compute the results of `coefficient_idx()` and access them with `prepare_coefficient_idx()`
-        """
         lmax = self.lmax
         for l in range(lmax + 1):
             for m in range(lmax + 1):
@@ -111,9 +84,6 @@ class CoefficientMapping(torch.nn.Module):
                 )
 
     def prepare_coefficient_idx(self):
-        """
-        Construct a list of buffers
-        """
         lmax = self.lmax
         coefficient_idx_list = []
         for l in range(lmax + 1):
@@ -123,7 +93,6 @@ class CoefficientMapping(torch.nn.Module):
             coefficient_idx_list.append(l_list)
         return coefficient_idx_list
 
-    # Return mask containing coefficients less than or equal to degree (l) and order (m)
     def coefficient_idx(self, lmax: int, mmax: int):
         if lmax > self.lmax or mmax > self.lmax:
             mask = torch.bitwise_and(self.l_harmonic.le(lmax), self.m_harmonic.le(mmax))
@@ -164,13 +133,6 @@ class CoefficientMapping(torch.nn.Module):
 
 
 class SO3_Grid(torch.nn.Module):
-    """
-    Helper functions for grid representation of the irreps
-
-    Args:
-        lmax (int):   Maximum degree of the spherical harmonics
-        mmax (int):   Maximum order of the spherical harmonics
-    """
 
     def __init__(
         self,
@@ -198,10 +160,9 @@ class SO3_Grid(torch.nn.Module):
         to_grid = ToS2Grid(
             self.lmax,
             (self.lat_resolution, self.long_resolution),
-            normalization=normalization,  # normalization="integral",
+            normalization=normalization,
         )
         to_grid_mat = torch.einsum("mbi, am -> bai", to_grid.shb, to_grid.sha).detach()
-        # rescale based on mmax
         if rescale and lmax != mmax:
             for lval in range(lmax + 1):
                 if lval <= mmax:
@@ -219,12 +180,11 @@ class SO3_Grid(torch.nn.Module):
         from_grid = FromS2Grid(
             (self.lat_resolution, self.long_resolution),
             self.lmax,
-            normalization=normalization,  # normalization="integral",
+            normalization=normalization,
         )
         from_grid_mat = torch.einsum(
             "am, mbi -> bai", from_grid.sha, from_grid.shb
         ).detach()
-        # rescale based on mmax
         if rescale and lmax != mmax:
             for lval in range(lmax + 1):
                 if lval <= mmax:
@@ -240,24 +200,19 @@ class SO3_Grid(torch.nn.Module):
             :, :, self.mapping.coefficient_idx(self.lmax, self.mmax)
         ]
 
-        # save tensors and they will be moved to GPU
         self.register_buffer("to_grid_mat", to_grid_mat, persistent=False)
         self.register_buffer("from_grid_mat", from_grid_mat, persistent=False)
 
-    # Compute matrices to transform irreps to grid
     def get_to_grid_mat(self, device=None):
         return self.to_grid_mat
 
-    # Compute matrices to transform grid to irreps
     def get_from_grid_mat(self, device=None):
         return self.from_grid_mat
 
-    # Compute grid from irreps representation
     def to_grid(self, embedding, lmax: int, mmax: int):
         to_grid_mat = self.to_grid_mat[:, :, self.mapping.coefficient_idx(lmax, mmax)]
         return torch.einsum("bai, zic -> zbac", to_grid_mat, embedding)
 
-    # Compute irreps from grid representation
     def from_grid(self, grid, lmax: int, mmax: int):
         from_grid_mat = self.from_grid_mat[
             :, :, self.mapping.coefficient_idx(lmax, mmax)

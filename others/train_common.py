@@ -1,4 +1,3 @@
-"""五个几何 GNN 的 IS2RE 训练循环。随机初始化，不加载任何权重。"""
 
 from __future__ import annotations
 
@@ -37,7 +36,6 @@ class MinEpochEarlyStopping(EarlyStopping):
 
 
 def build_model(model_cfg: dict) -> nn.Module:
-    """按 config.model.name 构造 fairchem 模型。不读取 checkpoint。"""
     cfg = dict(model_cfg)
     name = cfg.pop("name")
     if name == "schnet":

@@ -1,9 +1,3 @@
-# 随机初始化 GemNet-OC。不加载任何权重，也不读 scale_file。
-# 构造函数没有宽度默认值，下面的整数是 OC20 GemNet-OC base，
-# 并打开四体、原子-边交互。力预测关掉。
-# 有效 batch = 4 × 4 × 16 = 256。
-#
-# CUDA_VISIBLE_DEVICES=4,5,7 python others/gemnet_oc/train.py
 
 seed: 42
 run_name: gemnet_oc_is2re_460k

@@ -1,8 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -38,14 +33,8 @@ class UnsupportedDatasetError(ValueError):
 
 
 class BaseDataset(Dataset[T_co], metaclass=ABCMeta):
-    """Base Dataset class for all OCP datasets."""
 
     def __init__(self, config: dict):
-        """Initialize
-
-        Args:
-            config (dict): dataset configuration
-        """
         self.config = config
         self.paths = []
 
@@ -74,7 +63,6 @@ class BaseDataset(Dataset[T_co], metaclass=ABCMeta):
 
     @cached_property
     def _metadata(self) -> dict[str, ArrayLike]:
-        # logic to read metadata file here
         metadata_npzs = []
         if self.config.get("metadata_path", None) is not None:
             metadata_npzs.append(
@@ -120,7 +108,6 @@ class BaseDataset(Dataset[T_co], metaclass=ABCMeta):
 
 
 class Subset(Subset_, BaseDataset):
-    """A pytorch subset that also takes metadata if given."""
 
     def __init__(
         self,
@@ -145,21 +132,9 @@ class Subset(Subset_, BaseDataset):
 
 
 def create_dataset(config: dict[str, Any], split: str) -> Subset:
-    """Create a dataset from a config dictionary
-
-    Args:
-        config (dict): dataset config dictionary
-        split (str): name of split
-
-    Returns:
-        Subset: dataset subset class
-    """
-    # Initialize the dataset
     dataset_cls = registry.get_dataset_class(config.get("format", "lmdb"))
     assert issubclass(dataset_cls, Dataset), f"{dataset_cls} is not a Dataset"
 
-    # remove information about other splits, only keep specified split
-    # this may only work with the mt config not main config
     current_split_config = config.copy()
     if "splits" in current_split_config:
         current_split_config.pop("splits")
@@ -168,7 +143,7 @@ def create_dataset(config: dict[str, Any], split: str) -> Subset:
     seed = current_split_config.get("seed", 0)
     if split != "train":
         seed += (
-            1  # if we use same dataset for train / val , make sure its diff sampling
+            1
         )
 
     g = torch.Generator()
@@ -176,7 +151,6 @@ def create_dataset(config: dict[str, Any], split: str) -> Subset:
 
     dataset = dataset_cls(current_split_config)
 
-    # Get indices of the dataset
     indices = dataset.indices
     max_atoms = current_split_config.get("max_atoms", None)
     if max_atoms is not None:
@@ -203,12 +177,9 @@ def create_dataset(config: dict[str, Any], split: str) -> Subset:
                 np.isin(dataset.get_metadata(subset_to["metadata_key"], indices), rhv)
             ]
 
-    # Apply dataset level transforms
-    # TODO is no_shuffle mutually exclusive though? or what is the purpose of no_shuffle?
     first_n = current_split_config.get("first_n")
     sample_n = current_split_config.get("sample_n")
     no_shuffle = current_split_config.get("no_shuffle")
-    # this is true if at most one of the mutually exclusive arguments are set
     if sum(arg is not None for arg in (first_n, sample_n, no_shuffle)) > 1:
         raise ValueError(
             "sample_n, first_n, no_shuffle are mutually exclusive arguments. Only one can be provided."
@@ -216,9 +187,6 @@ def create_dataset(config: dict[str, Any], split: str) -> Subset:
     if first_n is not None:
         max_index = first_n
     elif sample_n is not None:
-        # shuffle by default, user can disable to optimize if they have confidence in dataset
-        # shuffle all datasets by default to avoid biasing the sampling in concat dataset
-        # TODO only shuffle if split is train
         max_index = sample_n
         indices = (
             indices

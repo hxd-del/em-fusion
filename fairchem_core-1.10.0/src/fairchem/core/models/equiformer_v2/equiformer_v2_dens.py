@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -46,12 +40,6 @@ if TYPE_CHECKING:
 
 @registry.register_model("equiformer_v2_dens_backbone")
 class EqV2DeNSBackbone(EquiformerV2Backbone):
-    """
-    DeNS extra Args:
-        use_force_encoding (bool):                  For ablation study, whether to encode forces during denoising positions. Default: True.
-        use_noise_schedule_sigma_encoding (bool):   For ablation study, whether to encode the sigma (sampled std of Gaussian noises) during
-                                                    denoising positions when `fixed_noise_std` = False in config files. Default: False.
-    """
 
     def __init__(
         self,
@@ -149,11 +137,9 @@ class EqV2DeNSBackbone(EquiformerV2Backbone):
             activation_checkpoint,
         )
 
-        # for denoising position
         self.use_force_encoding = use_force_encoding
         self.use_noise_schedule_sigma_encoding = use_noise_schedule_sigma_encoding
 
-        # for denoising position, encode node-wise forces as node features
         self.irreps_sh = o3.Irreps.spherical_harmonics(lmax=max(self.lmax_list), p=1)
         self.force_embedding = SO3_LinearV2(
             in_features=1, out_features=self.sphere_channels, lmax=max(self.lmax_list)
@@ -199,36 +185,15 @@ class EqV2DeNSBackbone(EquiformerV2Backbone):
             graph.edge_distance = edge_distance
             graph.edge_distance_vec = edge_distance_vec
 
-        ###############################################################
-        # Entering Graph Parallel Region
-        # after this point, if using gp, then node, edge tensors are split
-        # across the graph parallel ranks, some full tensors such as
-        # atomic_numbers_full are required because we need to index into the
-        # full graph when computing edge embeddings or reducing nodes from neighbors
-        #
-        # all tensors that do not have the suffix "_full" refer to the partial tensors.
-        # if not using gp, the full values are equal to the partial values
-        # ie: atomic_numbers_full == atomic_numbers
-        ###############################################################
 
-        ###############################################################
-        # Initialize data structures
-        ###############################################################
-
-        # Compute 3x3 rotation matrix per edge
         edge_rot_mat = self._init_edge_rot_mat(
             data, graph.edge_index, graph.edge_distance_vec
         )
 
-        # Initialize the WignerD matrices and other values for spherical harmonic calculations
         for i in range(self.num_resolutions):
             self.SO3_rotation[i].set_wigner(edge_rot_mat)
 
-        ###############################################################
-        # Initialize node embeddings
-        ###############################################################
 
-        # Init per node representations using an atomic number based embedding
         x = SO3_Embedding(
             len(atomic_numbers),
             self.lmax_list,
@@ -239,7 +204,6 @@ class EqV2DeNSBackbone(EquiformerV2Backbone):
 
         offset_res = 0
         offset = 0
-        # Initialize the l = 0, m = 0 coefficients for each resolution
         for i in range(self.num_resolutions):
             if self.num_resolutions == 1:
                 x.embedding[:, offset_res, :] = self.sphere_embedding(atomic_numbers)
@@ -250,11 +214,7 @@ class EqV2DeNSBackbone(EquiformerV2Backbone):
             offset = offset + self.sphere_channels
             offset_res = offset_res + int((self.lmax_list[i] + 1) ** 2)
 
-        ##################
-        ### DeNS Start ###
-        ##################
 
-        # Node-wise force encoding during denoising positions
         force_embedding = SO3_Embedding(
             num_atoms, self.lmax_list, 1, self.device, self.dtype
         )
@@ -283,7 +243,6 @@ class EqV2DeNSBackbone(EquiformerV2Backbone):
             )
 
         if not self.use_force_encoding:
-            # for ablation study, we enforce the force encoding to be zero.
             force_sh = torch.zeros(
                 (num_atoms, (max(self.lmax_list) + 1) ** 2, 1),
                 dtype=data.pos.dtype,
@@ -296,13 +255,12 @@ class EqV2DeNSBackbone(EquiformerV2Backbone):
         force_norm = force_norm.view(-1, 1, 1)
         force_norm = force_norm / math.sqrt(
             3.0
-        )  # since we use `component` normalization
+        )
         force_embedding.embedding = force_sh * force_norm
 
         force_embedding = self.force_embedding(force_embedding)
         x.embedding = x.embedding + force_embedding.embedding
 
-        # noise schedule sigma encoding
         if self.use_noise_schedule_sigma_encoding:
             if hasattr(data, "denoising_pos_forward") and data.denoising_pos_forward:
                 assert hasattr(data, "sigmas")
@@ -314,26 +272,21 @@ class EqV2DeNSBackbone(EquiformerV2Backbone):
             noise_schedule_sigma_enbedding = self.noise_schedule_sigma_embedding(sigmas)
             x.embedding[:, 0, :] = x.embedding[:, 0, :] + noise_schedule_sigma_enbedding
 
-        ##################
-        ###  DeNS End  ###
-        ##################
 
-        # Edge encoding (distance and atom edge)
         graph.edge_distance = self.distance_expansion(graph.edge_distance)
         if self.share_atom_edge_embedding and self.use_atom_edge_embedding:
             source_element = graph.atomic_numbers_full[
                 graph.edge_index[0]
-            ]  # Source atom atomic number
+            ]
             target_element = graph.atomic_numbers_full[
                 graph.edge_index[1]
-            ]  # Target atom atomic number
+            ]
             source_embedding = self.source_embedding(source_element)
             target_embedding = self.target_embedding(target_element)
             graph.edge_distance = torch.cat(
                 (graph.edge_distance, source_embedding, target_embedding), dim=1
             )
 
-        # Edge-degree embedding
         edge_degree = self.edge_degree_embedding(
             graph.atomic_numbers_full,
             graph.edge_distance,
@@ -343,33 +296,29 @@ class EqV2DeNSBackbone(EquiformerV2Backbone):
         )
         x.embedding = x.embedding + edge_degree.embedding
 
-        ###############################################################
-        # Update spherical node embeddings
-        ###############################################################
 
         for i in range(self.num_layers):
             if self.activation_checkpoint:
                 x = torch.utils.checkpoint.checkpoint(
                     self.blocks[i],
-                    x,  # SO3_Embedding
+                    x,
                     graph.atomic_numbers_full,
                     graph.edge_distance,
                     graph.edge_index,
-                    data_batch,  # for GraphDropPath
+                    data_batch,
                     graph.node_offset,
                     use_reentrant=not self.training,
                 )
             else:
                 x = self.blocks[i](
-                    x,  # SO3_Embedding
+                    x,
                     graph.atomic_numbers_full,
                     graph.edge_distance,
                     graph.edge_index,
-                    batch=data_batch,  # for GraphDropPath
+                    batch=data_batch,
                     node_offset=graph.node_offset,
                 )
 
-        # Final layer norm
         x.embedding = self.norm(x.embedding)
 
         return {"node_embedding": x, "graph": graph}
@@ -384,14 +333,6 @@ class DeNSScalarHead(torch.nn.Module, HeadInterface):
         reduce: Literal["sum", "mean"] = "sum",
         use_denoising: bool = True,
     ):
-        """
-        Args:
-            backbone: Model backbone
-            output_name: property output name
-            reduce: reduction, mean or sum. Use mean for intensive properties and sum for extensive ones.
-            use_denoising: For ablation study, whether to predict the energy of the original structure given
-                a corrupted structure. If `False`, we zero out the energy prediction. Default: True.
-        """
         super().__init__()
         self.reduce = reduce
         self.avg_num_nodes = backbone.avg_num_nodes

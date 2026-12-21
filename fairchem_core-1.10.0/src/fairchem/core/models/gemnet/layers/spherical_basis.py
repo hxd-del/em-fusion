@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -22,20 +16,6 @@ if TYPE_CHECKING:
 
 
 class CircularBasisLayer(torch.nn.Module):
-    """
-    2D Fourier Bessel Basis
-
-    Parameters
-    ----------
-    num_spherical: int
-        Controls maximum frequency.
-    radial_basis: RadialBasis
-        Radial basis functions
-    cbf: dict
-        Name and hyperparameters of the cosine basis function
-    efficient: bool
-        Whether to use the "efficient" summation order
-    """
 
     def __init__(
         self,
@@ -59,16 +39,15 @@ class CircularBasisLayer(torch.nn.Module):
             )
         elif cbf_name == "spherical_harmonics":
             Y_lm = real_sph_harm(num_spherical, use_theta=False, zero_m_only=True)
-            sph_funcs = []  # (num_spherical,)
+            sph_funcs = []
 
-            # convert to tensorflow functions
             z = sym.symbols("z")
             modules = {"sin": torch.sin, "cos": torch.cos, "sqrt": torch.sqrt}
-            m_order = 0  # only single angle
-            for l_degree in range(len(Y_lm)):  # num_spherical
+            m_order = 0
+            for l_degree in range(len(Y_lm)):
                 if (
                     l_degree == 0
-                ):  # Y_00 is only a constant -> function returns value and not tensor
+                ):
                     first_sph = sym.lambdify([z], Y_lm[l_degree][m_order], modules)
                     sph_funcs.append(lambda z: torch.zeros_like(z) + first_sph(z))
                 else:
@@ -82,16 +61,14 @@ class CircularBasisLayer(torch.nn.Module):
             raise ValueError(f"Unknown cosine basis function '{cbf_name}'.")
 
     def forward(self, D_ca, cosφ_cab, id3_ca):
-        rbf = self.radial_basis(D_ca)  # (num_edges, num_radial)
-        cbf = self.cosφ_basis(cosφ_cab)  # (num_triplets, num_spherical)
+        rbf = self.radial_basis(D_ca)
+        cbf = self.cosφ_basis(cosφ_cab)
 
         if not self.efficient:
-            rbf = rbf[id3_ca]  # (num_triplets, num_radial)
+            rbf = rbf[id3_ca]
             out = (rbf[:, None, :] * cbf[:, :, None]).view(
                 -1, rbf.shape[-1] * cbf.shape[-1]
             )
             return (out,)
-            # (num_triplets, num_radial * num_spherical)
         else:
             return (rbf[None, :, :], cbf)
-            # (1, num_edges, num_radial), (num_edges, num_spherical)

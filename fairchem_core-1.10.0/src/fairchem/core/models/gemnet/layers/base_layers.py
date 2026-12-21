@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -15,18 +9,6 @@ from fairchem.core.models.gemnet.initializers import he_orthogonal_init
 
 
 class Dense(torch.nn.Module):
-    """
-    Combines dense layer with scaling for swish activation.
-
-    Parameters
-    ----------
-        units: int
-            Output embedding size.
-        activation: str
-            Name of the activation function to use.
-        bias: bool
-            True if use bias.
-    """
 
     def __init__(
         self, in_features, out_features, bias: bool = False, activation=None
@@ -79,18 +61,6 @@ class SiQU(torch.nn.Module):
 
 
 class ResidualLayer(torch.nn.Module):
-    """
-    Residual block with output scaled by 1/sqrt(2).
-
-    Parameters
-    ----------
-        units: int
-            Output embedding size.
-        nLayers: int
-            Number of dense layers.
-        layer_kwargs: str
-            Keyword arguments for initializing the layers.
-    """
 
     def __init__(
         self, units: int, nLayers: int = 2, layer=Dense, **layer_kwargs

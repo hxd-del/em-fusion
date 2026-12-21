@@ -1,23 +1,18 @@
-# ---------- Python ----------
 __pycache__/
 *.py[cod]
 *.egg-info/
 .ipynb_checkpoints/
 
-# ---------- Virtual env ----------
 .venv/
 venv/
 
-# ---------- IDE / OS ----------
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 
-# ---------- Agent / 本地工具数据 ----------
 .workbuddy/
 
-# ---------- 模型权重（体积过大，请按 README 自行下载） ----------
 matBert/*/pytorch_model.bin
 checkpoints/
 runs/
@@ -26,7 +21,6 @@ wandb/
 *.safetensors
 *.pth
 
-# ---------- 数据与实验产物 ----------
 data/
 *.lmdb/
 *.parquet

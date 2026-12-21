@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -17,17 +11,9 @@ from fairchem.core.modules.normalization.element_references import fit_linear_re
 
 
 def fit_linref(config: dict, output_path: str | Path) -> None:
-    """Fit linear references using the standard config
-
-    Args:
-        config: config
-        output_path: output path
-    """
-    # load the training dataset
     output_path = Path(output_path).resolve()
 
     try:
-        # load the training dataset
         train_dataset = registry.get_dataset_class(
             config["dataset"]["train"].get("format", "lmdb")
         )(config["dataset"]["train"])

@@ -58,18 +58,14 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
         if ckpt_file.exists():
             trainer.load_checkpoint(checkpoint_path=str(ckpt_file))
 
-        # region reoad scale file contents if necessary
-        # unwrap module from DP/DDP
         unwrapped_model = model
         while isinstance(unwrapped_model, DistributedDataParallel):
             unwrapped_model = unwrapped_model.module
         assert isinstance(unwrapped_model, nn.Module), "Model is not a nn.Module"
         load_scales_compat(unwrapped_model, config.get("scale_file", None))
-        # endregion
 
         model.eval()
 
-        # recursively go through the submodules and get the ScaleFactor modules
         scale_factors: dict[str, ScaleFactor] = {
             name: module
             for name, module in model.named_modules()
@@ -78,7 +74,6 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
 
         mode: Literal["all", "unfitted"] = "all"
 
-        # region detect fitted/unfitted factors
         fitted_scale_factors = [
             f"{name}: {module.scale_factor.item():.3f}"
             for name, module in scale_factors.items()
@@ -111,7 +106,6 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
                     f"Unrecognized flag associated with fitted_scale_factors: '{flag}'. Exiting."
                 )
                 sys.exit(-1)
-        # endregion
 
         if ckpt_file.exists():
             logging.warning(f"Already found existing file: {ckpt_file}")
@@ -128,9 +122,7 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
         logging.info(
             f"Output path for fitted scale factors: {ckpt_file}, {ckpt_file.exists()=}"
         )
-        # endregion
 
-        # region reset the scale factors if mode == "all"
         if mode == "all":
             logging.info("Fitting all scale factors.")
             for name, scale_factor in scale_factors.items():
@@ -139,13 +131,10 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
                         f"{name} is already fitted in the checkpoint, resetting it. {scale_factor.scale_factor}"
                     )
                 scale_factor.reset_()
-        # endregion
 
-        # region we do a single pass through the network to get the correct execution order of the scale factors
         scale_factor_indices: dict[str, int] = {}
         max_idx = 0
 
-        # initialize all scale factors
         for name, module in scale_factors.items():
 
             def index_fn(name: str = name) -> None:
@@ -158,10 +147,8 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
 
             module.initialize_(index_fn=index_fn)
 
-        # single pass through network
         _train_batch(trainer, next(iter(data_loader)))
 
-        # sort the scale factors by their computation order
         sorted_factors = sorted(
             scale_factors.items(),
             key=lambda x: scale_factor_indices.get(x[0], math.inf),
@@ -171,10 +158,7 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
         for name, _ in sorted_factors:
             logging.info(f"{name}: {scale_factor_indices[name]}")
 
-        # endregion
 
-        # loop over the scale factors in the computation order
-        # and fit them one by one
         logging.info("Start fitting")
 
         for name, module in sorted_factors:
@@ -195,19 +179,15 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
                     f"Ratio: {ratio:.3f} => Scaling factor: {value:.3f}"
                 )
 
-        # make sure all scale factors are fitted
         for name, module in sorted_factors:
             assert module.fitted, f"{name} is not fitted"
 
-        # region save the scale factors to the checkpoint file
         trainer.config["cmd"]["checkpoint_dir"] = ckpt_file.parent
         trainer.is_debug = False
 
         def rename_module(name):
             name = name.replace(".scale_factor", "")
-            # remove DDP wrapper
             name = re.sub("^module.", "", name)
-            # remove hydra backbone
             return re.sub("^backbone.", "", name)
 
         torch.save(
@@ -222,7 +202,6 @@ def compute_scaling_factors(config, num_batches: int = 16) -> None:
 
 
 if __name__ == "__main__":
-    # region args/config setup
     setup_logging()
 
     parser = flags.get_parser()

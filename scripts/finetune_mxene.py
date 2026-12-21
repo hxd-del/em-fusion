@@ -1,19 +1,3 @@
-"""
-finetune_mxene.py
------------------
-EM-Fusion 在自建 HER_MXene 数据集上的微调入口（自包含，不改动 em_fusion 包源码）。
-
-与 scripts/finetune.py 的区别：
-  - MxeneDataset 子类：适配 HER_MXene.lmdb 的 PyG 2.x Data 格式（字段在 _store），
-    而 em_dataset.EMFusionDataset 只适配 OC20 旧版 PyG（字段在 __dict__）。
-  - freeze_geo_features：只冻结几何特征提取器（backbone + 读出 + energy_block），
-    保留 pred_head / 仿射 / 融合 / MatBERT 可训练（下游新目标需要重训回归头）。
-  - load_full_checkpoint：整包载入时跳过 e_scale/e_shift/res_std，保留 MXene 标定，
-    避免被起点 checkpoint 的 OC20 仿射值覆盖。
-
-使用：
-    python scripts/finetune_mxene.py --config configs/her_mxene_finetune.yaml
-"""
 
 from __future__ import annotations
 
@@ -23,14 +7,13 @@ import pickle
 import warnings
 from pathlib import Path
 
-# transformers 旧 PyTorch pytree API；与训练无关，屏蔽刷屏
 warnings.filterwarnings(
     "ignore", message=r".*_register_pytree_node.*deprecated.*", category=FutureWarning
 )
 
 import yaml
 import torch
-import torch._dynamo  # noqa: F401
+import torch._dynamo
 import pytorch_lightning as pl
 from pytorch_lightning.callbacks import ModelCheckpoint, LearningRateMonitor, EarlyStopping
 from torch.utils.data import DataLoader
@@ -48,16 +31,7 @@ from em_fusion.training.trainer import (
 from em_fusion.dataset.em_dataset import EMFusionDataset, collate_fn, lmdb_worker_init
 
 
-# ---------------------------------------------------------------------------
-# PyG 2.x 记录归一化
-# ---------------------------------------------------------------------------
-
 def _normalize_record(d):
-    """把 LMDB 里 pickle 出的对象统一成字段 dict。
-
-    - 新版 PyG 2.x Data：字段在 `_store` 里（__dict__ 只有 _store/_edge_attr_cls/_tensor_attr_cls）
-    - 旧版 PyG Data：字段直接在 __dict__ 里
-    """
     if isinstance(d, dict):
         return d
     dd = getattr(d, "__dict__", None)
@@ -70,7 +44,6 @@ def _normalize_record(d):
 
 
 class MxeneDataset(EMFusionDataset):
-    """HER_MXene 数据集：几何存 PyG 2.x Data，覆写两条记录读取路径以兼容。"""
 
     def _record_dict(self, idx: int) -> dict:
         with self._ensure_env().begin() as txn:
@@ -89,7 +62,7 @@ class MxeneDataset(EMFusionDataset):
                 if isinstance(m, dict) and len(m) == self._lmdb_length():
                     print(f"[MxeneDataset] 加载 sid→idx 缓存 ({len(m):,} 条)")
                     return m
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 print(f"[MxeneDataset] 缓存加载失败，重新扫描: {e}")
 
         print("[MxeneDataset] 扫描 LMDB 构建 sid→idx 映射（一次性）...")
@@ -112,12 +85,7 @@ class MxeneDataset(EMFusionDataset):
         return m
 
 
-# ---------------------------------------------------------------------------
-# 模型构建 / 冻结 / 载入
-# ---------------------------------------------------------------------------
-
 def build_model(model_cfg: dict) -> EMFusionModel:
-    """按 model 段构造 EMFusionModel（架构需与 finetune_checkpoint 产出时一致）。"""
     return EMFusionModel(
         fused_dim=model_cfg.get("fused_dim", 256),
         matbert_name=model_cfg.get("matbert_name", "matBert/matbert-base-uncased"),
@@ -151,7 +119,6 @@ def load_full_checkpoint(
     ckpt_path: str,
     skip_keys: tuple = ("model.e_scale", "model.e_shift", "model.res_std"),
 ) -> None:
-    """整包载入 model.* 权重，但跳过 e_scale/e_shift/res_std，保留 MXene 标定。"""
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     sd = ckpt["state_dict"] if isinstance(ckpt, dict) and "state_dict" in ckpt else ckpt
     prefix = "model."
@@ -177,21 +144,15 @@ def load_full_checkpoint(
 
 
 def freeze_geo_features(model: EMFusionModel) -> None:
-    """冻结几何特征提取器（backbone + 读出 + energy_block），保留 pred_head/仿射/融合/文本可训练。"""
     for param in model.geo_branch.parameters():
         param.requires_grad = False
     model.freeze_geo_trunk = True
     if not getattr(model, "use_ebase", True):
-        model.e_scale.requires_grad = False  # 无 E_base 锚点时 e_scale 不参与前向
+        model.e_scale.requires_grad = False
     print("[finetune_mxene] 几何特征提取器已冻结：反传只到 pred_head / fusion / delta_head / MatBERT")
 
 
-# ---------------------------------------------------------------------------
-# 训练基础设施
-# ---------------------------------------------------------------------------
-
 class MinEpochEarlyStopping(EarlyStopping):
-    """patience 计数在 min_epochs 之前不生效，避免早期抖动过早掐死模型。"""
 
     def __init__(self, min_epochs: int = 0, **kwargs):
         super().__init__(**kwargs)
@@ -206,13 +167,12 @@ class MinEpochEarlyStopping(EarlyStopping):
 
 def _setup_acceleration(config: dict) -> None:
     if config["training"].get("precision", "32") in ("bf16-mixed", "16-mixed"):
-        torch.set_float32_matmul_precision("high")  # TF32 加速
+        torch.set_float32_matmul_precision("high")
     torch.backends.cudnn.benchmark = True
     torch.backends.cudnn.allow_tf32 = True
 
 
 def _dataloader_kwargs(num_workers: int, *, persistent: bool) -> dict:
-    """Linux + LMDB + CUDA：worker 必须 forkserver/spawn，不能继承父进程的 lmdb.Environment。"""
     kwargs: dict = {
         "num_workers": num_workers,
         "collate_fn": collate_fn,
@@ -283,10 +243,6 @@ def build_dataloaders(config: dict):
     )
     return train_loader, val_loaders, val_names
 
-
-# ---------------------------------------------------------------------------
-# 主流程
-# ---------------------------------------------------------------------------
 
 def run_config(config: dict, config_path: str = "") -> None:
     print(f"[finetune_mxene] config: {config_path or config.get('run_name', 'unknown')}")

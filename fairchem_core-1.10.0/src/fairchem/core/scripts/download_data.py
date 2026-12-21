@@ -7,10 +7,6 @@ import os
 
 import fairchem.core
 
-"""
-This script provides users with an automated way to download, preprocess (where
-applicable), and organize data to readily be used by the existing config files.
-"""
 
 DOWNLOAD_LINKS_s2ef: dict[str, dict[str, str]] = {
     "s2ef": {
@@ -150,7 +146,6 @@ if __name__ == "__main__":
         action="store_true",
         help="Keep intermediate directories and files upon data retrieval/processing",
     )
-    # Flags for S2EF train/val set preprocessing:
     parser.add_argument(
         "--get-edges",
         action="store_true",

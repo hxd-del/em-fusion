@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -20,36 +14,6 @@ from .embedding_block import EdgeEmbedding
 
 
 class InteractionBlockTripletsOnly(torch.nn.Module):
-    """
-    Interaction block for GemNet-T/dT.
-
-    Parameters
-    ----------
-        emb_size_atom: int
-            Embedding size of the atoms.
-        emb_size_edge: int
-            Embedding size of the edges.
-        emb_size_trip: int
-            (Down-projected) Embedding size in the triplet message passing block.
-        emb_size_rbf: int
-            Embedding size of the radial basis transformation.
-        emb_size_cbf: int
-            Embedding size of the circular basis transformation (one angle).
-
-        emb_size_bil_trip: int
-            Embedding size of the edge embeddings in the triplet-based message passing block after the bilinear layer.
-        num_before_skip: int
-            Number of residual blocks before the first skip connection.
-        num_after_skip: int
-            Number of residual blocks after the first skip connection.
-        num_concat: int
-            Number of residual blocks after the concatenation.
-        num_atom: int
-            Number of residual blocks in the atom embedding blocks.
-
-        activation: str
-            Name of the activation function to use in the dense layers except for the final dense layer.
-    """
 
     def __init__(
         self,
@@ -71,8 +35,6 @@ class InteractionBlockTripletsOnly(torch.nn.Module):
 
         block_nr = name.split("_")[-1]
 
-        ## -------------------------------------------- Message Passing ------------------------------------------- ##
-        # Dense transformation of skip connection
         self.dense_ca = Dense(
             emb_size_edge,
             emb_size_edge,
@@ -80,7 +42,6 @@ class InteractionBlockTripletsOnly(torch.nn.Module):
             bias=False,
         )
 
-        # Triplet Interaction
         self.trip_interaction = TripletInteraction(
             emb_size_edge=emb_size_edge,
             emb_size_trip=emb_size_trip,
@@ -91,8 +52,6 @@ class InteractionBlockTripletsOnly(torch.nn.Module):
             name=f"TripInteraction_{block_nr}",
         )
 
-        ## ---------------------------------------- Update Edge Embeddings ---------------------------------------- ##
-        # Residual layers before skip connection
         self.layers_before_skip = torch.nn.ModuleList(
             [
                 ResidualLayer(
@@ -103,7 +62,6 @@ class InteractionBlockTripletsOnly(torch.nn.Module):
             ]
         )
 
-        # Residual layers after skip connection
         self.layers_after_skip = torch.nn.ModuleList(
             [
                 ResidualLayer(
@@ -114,7 +72,6 @@ class InteractionBlockTripletsOnly(torch.nn.Module):
             ]
         )
 
-        ## ---------------------------------------- Update Atom Embeddings ---------------------------------------- ##
         self.atom_update = AtomUpdateBlock(
             emb_size_atom=emb_size_atom,
             emb_size_edge=emb_size_edge,
@@ -124,7 +81,6 @@ class InteractionBlockTripletsOnly(torch.nn.Module):
             name=f"AtomUpdate_{block_nr}",
         )
 
-        ## ------------------------------ Update Edge Embeddings with Atom Embeddings ----------------------------- ##
         self.concat_layer = EdgeEmbedding(
             emb_size_atom,
             emb_size_edge,
@@ -154,17 +110,8 @@ class InteractionBlockTripletsOnly(torch.nn.Module):
         idx_s,
         idx_t,
     ):
-        """
-        Returns
-        -------
-            h: torch.Tensor, shape=(nEdges, emb_size_atom)
-                Atom embeddings.
-            m: torch.Tensor, shape=(nEdges, emb_size_edge)
-                Edge embeddings (c->a).
-        """
 
-        # Initial transformation
-        x_ca_skip = self.dense_ca(m)  # (nEdges, emb_size_edge)
+        x_ca_skip = self.dense_ca(m)
 
         x3 = self.trip_interaction(
             m,
@@ -176,62 +123,34 @@ class InteractionBlockTripletsOnly(torch.nn.Module):
             id3_ca,
         )
 
-        ## ----------------------------- Merge Embeddings after Triplet Interaction ------------------------------ ##
-        x = x_ca_skip + x3  # (nEdges, emb_size_edge)
+        x = x_ca_skip + x3
         x = x * self.inv_sqrt_2
 
-        ## ---------------------------------------- Update Edge Embeddings --------------------------------------- ##
-        # Transformations before skip connection
         for _, layer in enumerate(self.layers_before_skip):
-            x = layer(x)  # (nEdges, emb_size_edge)
+            x = layer(x)
 
-        # Skip connection
-        m = m + x  # (nEdges, emb_size_edge)
+        m = m + x
         m = m * self.inv_sqrt_2
 
-        # Transformations after skip connection
         for _, layer in enumerate(self.layers_after_skip):
-            m = layer(m)  # (nEdges, emb_size_edge)
+            m = layer(m)
 
-        ## ---------------------------------------- Update Atom Embeddings --------------------------------------- ##
         h2 = self.atom_update(h, m, rbf_h, idx_t)
 
-        # Skip connection
-        h = h + h2  # (nAtoms, emb_size_atom)
+        h = h + h2
         h = h * self.inv_sqrt_2
 
-        ## ----------------------------- Update Edge Embeddings with Atom Embeddings ----------------------------- ##
-        m2 = self.concat_layer(h, m, idx_s, idx_t)  # (nEdges, emb_size_edge)
+        m2 = self.concat_layer(h, m, idx_s, idx_t)
 
         for _, layer in enumerate(self.residual_m):
-            m2 = layer(m2)  # (nEdges, emb_size_edge)
+            m2 = layer(m2)
 
-        # Skip connection
-        m = m + m2  # (nEdges, emb_size_edge)
+        m = m + m2
         m = m * self.inv_sqrt_2
         return h, m
 
 
 class TripletInteraction(torch.nn.Module):
-    """
-    Triplet-based message passing block.
-
-    Parameters
-    ----------
-        emb_size_edge: int
-            Embedding size of the edges.
-        emb_size_trip: int
-            (Down-projected) Embedding size of the edge embeddings after the hadamard product with rbf.
-        emb_size_bilinear: int
-            Embedding size of the edge embeddings after the bilinear layer.
-        emb_size_rbf: int
-            Embedding size of the radial basis transformation.
-        emb_size_cbf: int
-            Embedding size of the circular basis transformation (one angle).
-
-        activation: str
-            Name of the activation function to use in the dense layers except for the final dense layer.
-    """
 
     def __init__(
         self,
@@ -247,7 +166,6 @@ class TripletInteraction(torch.nn.Module):
         super().__init__()
         self.name = name
 
-        # Dense transformation
         self.dense_ba = Dense(
             emb_size_edge,
             emb_size_edge,
@@ -255,7 +173,6 @@ class TripletInteraction(torch.nn.Module):
             bias=False,
         )
 
-        # Up projections of basis representations, bilinear layer and scaling factors
         self.mlp_rbf = Dense(
             emb_size_rbf,
             emb_size_edge,
@@ -268,10 +185,8 @@ class TripletInteraction(torch.nn.Module):
             emb_size_trip, emb_size_cbf, emb_size_bilinear
         )
 
-        # combines scaling for bilinear layer and summation
         self.scale_cbf_sum = ScaleFactor(name + "_sum_cbf")
 
-        # Down and up projections
         self.down_projection = Dense(
             emb_size_edge,
             emb_size_trip,
@@ -303,40 +218,24 @@ class TripletInteraction(torch.nn.Module):
         id3_ba,
         id3_ca,
     ):
-        """
-        Returns
-        -------
-            m: torch.Tensor, shape=(nEdges, emb_size_edge)
-                Edge embeddings (c->a).
-        """
 
-        # Dense transformation
-        x_ba = self.dense_ba(m)  # (nEdges, emb_size_edge)
+        x_ba = self.dense_ba(m)
 
-        # Transform via radial bessel basis
-        rbf_emb = self.mlp_rbf(rbf3)  # (nEdges, emb_size_edge)
+        rbf_emb = self.mlp_rbf(rbf3)
         x_ba2 = x_ba * rbf_emb
         x_ba = self.scale_rbf(x_ba2, ref=x_ba)
 
-        x_ba = self.down_projection(x_ba)  # (nEdges, emb_size_trip)
+        x_ba = self.down_projection(x_ba)
 
-        # Transform via circular spherical basis
         x_ba = x_ba[id3_ba]
 
-        # Efficient bilinear layer
         x = self.mlp_cbf(cbf3, x_ba, id3_ca, id3_ragged_idx)
-        # (nEdges, emb_size_quad)
         x = self.scale_cbf_sum(x, ref=x_ba)
 
-        # =>
-        # rbf(d_ba)
-        # cbf(d_ca, angle_cab)
 
-        # Up project embeddings
-        x_ca = self.up_projection_ca(x)  # (nEdges, emb_size_edge)
-        x_ac = self.up_projection_ac(x)  # (nEdges, emb_size_edge)
+        x_ca = self.up_projection_ca(x)
+        x_ac = self.up_projection_ac(x)
 
-        # Merge interaction of c->a and a->c
-        x_ac = x_ac[id_swap]  # swap to add to edge a->c and not c->a
+        x_ac = x_ac[id_swap]
         x3 = x_ca + x_ac
         return x3 * self.inv_sqrt_2

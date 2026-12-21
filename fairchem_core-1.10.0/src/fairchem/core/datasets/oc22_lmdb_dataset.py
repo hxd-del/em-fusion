@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -24,22 +18,6 @@ from fairchem.core.modules.transforms import DataTransforms
 
 @registry.register_dataset("oc22_lmdb")
 class OC22LmdbDataset(BaseDataset):
-    r"""Dataset class to load from LMDB files containing relaxation
-    trajectories or single point computations.
-
-    Useful for Structure to Energy & Force (S2EF), Initial State to
-    Relaxed State (IS2RS), and Initial State to Relaxed Energy (IS2RE) tasks.
-
-    The keys in the LMDB must be integers (stored as ascii objects) starting
-    from 0 through the length of the LMDB. For historical reasons any key named
-    "length" is ignored since that was used to infer length of many lmdbs in the same
-    folder, but lmdb lengths are now calculated directly from the number of keys.
-
-    Args:
-            config (dict): Dataset configuration
-            transform (callable, optional): Data transform function.
-                    (default: :obj:`None`)
-    """
 
     def __init__(self, config, transform=None) -> None:
         super().__init__(config)
@@ -61,16 +39,11 @@ class OC22LmdbDataset(BaseDataset):
                 cur_env = self.connect_db(db_path)
                 self.envs.append(cur_env)
 
-                # Get the number of stores data from the number of entries
-                # in the LMDB
                 num_entries = aii(cur_env.stat()["entries"], int)
 
-                # If "length" encoded as ascii is present, we have one fewer
-                # data than the stats suggest
                 if cur_env.begin().get("length".encode("ascii")) is not None:
                     num_entries -= 1
 
-                # Append the keys (0->num_entries) as a list
                 self._keys.append(list(range(num_entries)))
 
             keylens = [len(k) for k in self._keys]
@@ -97,8 +70,6 @@ class OC22LmdbDataset(BaseDataset):
 
             num_entries = aii(self.env.stat()["entries"], int)
 
-            # If "length" encoded as ascii is present, we have one fewer
-            # data than the stats suggest
             if self.env.begin().get("length".encode("ascii")) is not None:
                 num_entries -= 1
 
@@ -109,7 +80,6 @@ class OC22LmdbDataset(BaseDataset):
         self.transforms = DataTransforms(self.config.get("transforms", {}))
 
         self.lin_ref = self.oc20_ref = False
-        # only needed for oc20 datasets, oc22 is total by default
         self.train_on_oc20_total_energies = self.config.get(
             "train_on_oc20_total_energies", False
         )
@@ -122,15 +92,12 @@ class OC22LmdbDataset(BaseDataset):
 
     def __getitem__(self, idx):
         if not self.path.is_file():
-            # Figure out which db this should be indexed from.
             db_idx = bisect.bisect(self._keylen_cumulative, idx)
-            # Extract index of element within that db.
             el_idx = idx
             if db_idx != 0:
                 el_idx = idx - self._keylen_cumulative[db_idx - 1]
             assert el_idx >= 0
 
-            # Return features.
             datapoint_pickled = (
                 self.envs[db_idx]
                 .begin()
@@ -144,7 +111,6 @@ class OC22LmdbDataset(BaseDataset):
             )
             data_object = pyg2_data_transform(pickle.loads(datapoint_pickled))
 
-        # make types consistent
         sid = data_object.sid
         if isinstance(sid, torch.Tensor):
             sid = sid.item()
@@ -159,13 +125,10 @@ class OC22LmdbDataset(BaseDataset):
             attr = "y_relaxed"
         elif getattr(data_object, "y", None) is not None:
             attr = "y"
-        # if targets are not available, test data is being used
         else:
             return self.transforms(data_object)
 
-        # convert s2ef energies to raw energies
         if attr == "y":
-            # OC20 data
             if "oc22" not in data_object:
                 assert self.config.get(
                     "train_on_oc20_total_energies", False
@@ -175,7 +138,6 @@ class OC22LmdbDataset(BaseDataset):
                 data_object.nads = 1
                 data_object.oc22 = 0
 
-        # convert is2re energies to raw energies
         else:
             if "oc22" not in data_object:
                 assert self.config.get(
@@ -192,8 +154,6 @@ class OC22LmdbDataset(BaseDataset):
             lin_energy = sum(self.lin_ref[data_object.atomic_numbers.long()])
             data_object[attr] -= lin_energy
 
-        # to jointly train on oc22+oc20, need to delete these oc20-only attributes
-        # ensure otf_graph=1 in your model configuration
         if "edge_index" in data_object:
             del data_object.edge_index
         if "cell_offsets" in data_object:

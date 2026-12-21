@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -16,16 +10,10 @@ from scipy.optimize import brentq
 
 
 def Jn(r: float, n: int):
-    """
-    numerical spherical bessel functions of order n
-    """
     return sp.spherical_jn(n, r)
 
 
 def Jn_zeros(n: int, k: int):
-    """
-    Compute the first k zeros of the spherical bessel functions up to order n (excluded)
-    """
     zerosj = np.zeros((n, k), dtype="float32")
     zerosj[0] = np.arange(1, k + 1) * np.pi
     points = np.arange(1, k + n) * np.pi
@@ -41,12 +29,8 @@ def Jn_zeros(n: int, k: int):
 
 
 def spherical_bessel_formulas(n):
-    """
-    Computes the sympy formulas for the spherical bessel functions up to order n (excluded)
-    """
     x = sym.symbols("x")
-    # j_i = (-x)^i * (1/x * d/dx)^î * sin(x)/x
-    j = [sym.sin(x) / x]  # j_0
+    j = [sym.sin(x) / x]
     a = sym.sin(x) / x
     for i in range(1, n):
         b = sym.diff(a, x) / x
@@ -56,15 +40,6 @@ def spherical_bessel_formulas(n):
 
 
 def bessel_basis(n: int, k: int):
-    """
-    Compute the sympy formulas for the normalized and rescaled spherical bessel functions up to
-    order n (excluded) and maximum frequency k (excluded).
-
-    Returns:
-        bess_basis: list
-            Bessel basis formulas taking in a single argument x.
-            Has length n where each element has length k. -> In total n*k many.
-    """
     zeros = Jn_zeros(n, k)
     normalizer = []
     for order in range(n):
@@ -73,7 +48,7 @@ def bessel_basis(n: int, k: int):
             normalizer_tmp += [0.5 * Jn(zeros[order, i], order + 1) ** 2]
         normalizer_tmp = (
             1 / np.array(normalizer_tmp) ** 0.5
-        )  # sqrt(2/(j_l+1)**2) , sqrt(1/c**3) not taken into account yet
+        )
         normalizer += [normalizer_tmp]
 
     f = spherical_bessel_formulas(n)
@@ -92,21 +67,6 @@ def bessel_basis(n: int, k: int):
 
 
 def sph_harm_prefactor(l_degree: int, m_order: int) -> float:
-    """Computes the constant pre-factor for the spherical harmonic of degree l and order m.
-
-    Parameters
-    ----------
-        l_degree: int
-            Degree of the spherical harmonic. l >= 0
-        m_order: int
-            Order of the spherical harmonic. -l <= m <= l
-
-    Returns
-    -------
-        factor: float
-
-    """
-    # sqrt((2*l+1)/4*pi * (l-m)!/(l+m)! )
     return (
         (2 * l_degree + 1)
         / (4 * np.pi)
@@ -118,32 +78,14 @@ def sph_harm_prefactor(l_degree: int, m_order: int) -> float:
 def associated_legendre_polynomials(
     L_maxdegree: int, zero_m_only: bool = True, pos_m_only: bool = True
 ):
-    """Computes string formulas of the associated legendre polynomials up to degree L (excluded).
-
-    Parameters
-    ----------
-        L_maxdegree: int
-            Degree up to which to calculate the associated legendre polynomials (degree L is excluded).
-        zero_m_only: bool
-            If True only calculate the polynomials for the polynomials where m=0.
-        pos_m_only: bool
-            If True only calculate the polynomials for the polynomials where m>=0. Overwritten by zero_m_only.
-
-    Returns
-    -------
-        polynomials: list
-            Contains the sympy functions of the polynomials (in total L many if zero_m_only is True else L^2 many).
-    """
-    # calculations from http://web.cmb.usc.edu/people/alber/Software/tomominer/docs/cpp/group__legendre__polynomials.html
     z = sym.symbols("z")
     P_l_m = [
         [0] * (2 * l_degree + 1) for l_degree in range(L_maxdegree)
-    ]  # for order l: -l <= m <= l
+    ]
 
     P_l_m[0][0] = 1
     if L_maxdegree > 0:
         if zero_m_only:
-            # m = 0
             P_l_m[1][0] = z
             for l_degree in range(2, L_maxdegree):
                 P_l_m[l_degree][0] = sym.simplify(
@@ -155,21 +97,20 @@ def associated_legendre_polynomials(
                 )
             return P_l_m
         else:
-            # for m >= 0
             for l_degree in range(1, L_maxdegree):
                 P_l_m[l_degree][l_degree] = sym.simplify(
                     (1 - 2 * l_degree)
                     * (1 - z**2) ** 0.5
                     * P_l_m[l_degree - 1][l_degree - 1]
-                )  # P_00, P_11, P_22, P_33
+                )
 
             for m_order in range(L_maxdegree - 1):
                 P_l_m[m_order + 1][m_order] = sym.simplify(
                     (2 * m_order + 1) * z * P_l_m[m_order][m_order]
-                )  # P_10, P_21, P_32, P_43
+                )
 
             for l_degree in range(2, L_maxdegree):
-                for m_order in range(l_degree - 1):  # P_20, P_30, P_31
+                for m_order in range(l_degree - 1):
                     P_l_m[l_degree][m_order] = sym.simplify(
                         (
                             (2 * l_degree - 1) * z * P_l_m[l_degree - 1][m_order]
@@ -179,9 +120,8 @@ def associated_legendre_polynomials(
                     )
 
             if not pos_m_only:
-                # for m < 0: P_l(-m) = (-1)^m * (l-m)!/(l+m)! * P_lm
                 for l_degree in range(1, L_maxdegree):
-                    for m_order in range(1, l_degree + 1):  # P_1(-1), P_2(-1) P_2(-2)
+                    for m_order in range(1, l_degree + 1):
                         P_l_m[l_degree][-m_order] = sym.simplify(
                             (-1) ** m_order
                             * math.factorial(l_degree - m_order)
@@ -199,45 +139,16 @@ def real_sph_harm(
     use_phi: bool = True,
     zero_m_only: bool = True,
 ):
-    """
-    Computes formula strings of the the real part of the spherical harmonics up to degree L (excluded).
-    Variables are either spherical coordinates phi and theta (or cartesian coordinates x,y,z) on the UNIT SPHERE.
-
-    Parameters
-    ----------
-        L_maxdegree: int
-            Degree up to which to calculate the spherical harmonics (degree L is excluded).
-        use_theta: bool
-            - True: Expects the input of the formula strings to contain theta.
-            - False: Expects the input of the formula strings to contain z.
-        use_phi: bool
-            - True: Expects the input of the formula strings to contain phi.
-            - False: Expects the input of the formula strings to contain x and y.
-            Does nothing if zero_m_only is True
-        zero_m_only: bool
-            If True only calculate the harmonics where m=0.
-
-    Returns
-    -------
-        Y_lm_real: list
-            Computes formula strings of the the real part of the spherical harmonics up
-            to degree L (where degree L is not excluded).
-            In total L^2 many sph harm exist up to degree L (excluded). However, if zero_m_only only is True then
-            the total count is reduced to be only L many.
-    """
     z = sym.symbols("z")
     P_l_m = associated_legendre_polynomials(L_maxdegree, zero_m_only)
     if zero_m_only:
-        # for all m != 0: Y_lm = 0
         Y_l_m = [[0] for l_degree in range(L_maxdegree)]
     else:
         Y_l_m = [
             [0] * (2 * l_degree + 1) for l_degree in range(L_maxdegree)
-        ]  # for order l: -l <= m <= l
+        ]
 
-    # convert expressions to spherical coordiantes
     if use_theta:
-        # replace z by cos(theta)
         theta = sym.symbols("theta")
         for l_degree in range(L_maxdegree):
             for m_order in range(len(P_l_m[l_degree])):
@@ -246,21 +157,15 @@ def real_sph_harm(
                         z, sym.cos(theta)
                     )
 
-    ## calculate Y_lm
-    # Y_lm = N * P_lm(cos(theta)) * exp(i*m*phi)
-    #             { sqrt(2) * (-1)^m * N * P_l|m| * sin(|m|*phi)   if m < 0
-    # Y_lm_real = { Y_lm                                           if m = 0
-    #             { sqrt(2) * (-1)^m * N * P_lm * cos(m*phi)       if m > 0
 
     for l_degree in range(L_maxdegree):
         Y_l_m[l_degree][0] = sym.simplify(
             sph_harm_prefactor(l_degree, 0) * P_l_m[l_degree][0]
-        )  # Y_l0
+        )
 
     if not zero_m_only:
         phi = sym.symbols("phi")
         for l_degree in range(1, L_maxdegree):
-            # m > 0
             for m_order in range(1, l_degree + 1):
                 Y_l_m[l_degree][m_order] = sym.simplify(
                     2**0.5
@@ -269,7 +174,6 @@ def real_sph_harm(
                     * P_l_m[l_degree][m_order]
                     * sym.cos(m_order * phi)
                 )
-            # m < 0
             for m_order in range(1, l_degree + 1):
                 Y_l_m[l_degree][-m_order] = sym.simplify(
                     2**0.5
@@ -279,9 +183,7 @@ def real_sph_harm(
                     * sym.sin(m_order * phi)
                 )
 
-        # convert expressions to cartesian coordinates
         if not use_phi:
-            # replace phi by atan2(y,x)
             x = sym.symbols("x")
             y = sym.symbols("y")
             for l_degree in range(L_maxdegree):

@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -16,24 +10,6 @@ import torch
 if TYPE_CHECKING:
     from collections.abc import Hashable
 
-"""
-An evaluation module for use with the OCP dataset and suite of tasks. It should
-be possible to import this independently of the rest of the codebase, e.g:
-
-```
-from fairchem.core.modules import Evaluator
-
-evaluator = Evaluator(task="is2re")
-perf = evaluator.eval(prediction, target)
-```
-
-task: "s2ef", "is2rs", "is2re".
-
-We specify a default set of metrics for each task, but should be easy to extend
-to add more metrics. `evaluator.eval` takes as input two dictionaries, one for
-predictions and another for targets to check against. It returns a dictionary
-with the relevant metrics computed.
-"""
 
 NONE_SLICE = slice(None)
 
@@ -115,12 +91,10 @@ class Evaluator:
             }
 
         if isinstance(stat, dict):
-            # If dictionary, we expect it to have `metric`, `total`, `numel`.
             metrics[key]["total"] += stat["total"]
             metrics[key]["numel"] += stat["numel"]
             metrics[key]["metric"] = metrics[key]["total"] / metrics[key]["numel"]
         elif isinstance(stat, (float, int)):
-            # If float or int, just add to the total and increment numel by 1.
             metrics[key]["total"] += stat
             metrics[key]["numel"] += 1
             metrics[key]["metric"] = metrics[key]["total"] / metrics[key]["numel"]
@@ -131,7 +105,6 @@ class Evaluator:
 
 
 def metrics_dict(metric_fun: Callable) -> Callable:
-    """Wrap up the return of a metrics function"""
 
     @wraps(metric_fun)
     def wrapped_metrics(
@@ -156,8 +129,6 @@ def cosine_similarity(
     target: dict[str, torch.Tensor],
     key: Hashable = NONE_SLICE,
 ):
-    # cast to float 32 to avoid 0/nan issues in fp16
-    # https://github.com/pytorch/pytorch/issues/69512
     return torch.cosine_similarity(prediction[key].float(), target[key].float())
 
 
@@ -263,13 +234,9 @@ def energy_forces_within_threshold(
     target: dict[str, torch.Tensor],
     key: Hashable = None,
 ) -> dict[str, float | int]:
-    # Note that this natoms should be the count of free atoms we evaluate over.
     assert target["natoms"].sum() == prediction["forces"].size(0)
     assert target["natoms"].size(0) == prediction["energy"].size(0)
 
-    # compute absolute error on per-atom forces and energy per system.
-    # then count the no. of systems where max force error is < 0.03 and max
-    # energy error is < 0.02.
     f_thresh = 0.03
     e_thresh = 0.02
 
@@ -300,8 +267,6 @@ def energy_within_threshold(
     target: dict[str, torch.Tensor],
     key: Hashable = None,
 ) -> dict[str, float | int]:
-    # compute absolute error on energy per system.
-    # then count the no. of systems where max energy error is < 0.02.
     e_thresh = 0.02
     error_energy = torch.abs(target["energy"] - prediction["energy"])
 
@@ -359,7 +324,6 @@ def min_diff(
     fractional = np.linalg.solve(cell.T, pos_diff.T).T
 
     for i, periodic in enumerate(pbc):
-        # Yes, we need to do it twice
         if periodic:
             fractional[:, i] %= 1.0
             fractional[:, i] %= 1.0

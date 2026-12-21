@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -18,11 +12,6 @@ from .lr_scheduler import LRScheduler
 
 @registry.register_trainer("equiformerv2_forces")
 class EquiformerV2ForcesTrainer(OCPTrainer):
-    # This trainer does a few things differently from the parent forces trainer:
-    # - Support for cosine LR scheduler.
-    # - When using the LR scheduler, it first converts the epochs into number of
-    #   steps and then passes it to the scheduler. That way in the config
-    #   everything can be specified in terms of epochs.
     def load_extras(self) -> None:
         def multiply(obj, num):
             if isinstance(obj, list):
@@ -39,7 +28,6 @@ class EquiformerV2ForcesTrainer(OCPTrainer):
             "lr_initial"
         ]
 
-        # convert epochs into number of steps
         if self.train_loader is None:
             logging.warning("Skipping scheduler setup. No training set found.")
             self.scheduler = None

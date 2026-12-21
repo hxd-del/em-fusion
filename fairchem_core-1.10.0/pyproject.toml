@@ -30,7 +30,7 @@ dependencies = [
     "pydantic>=2.10.0"
 ]
 
-[project.optional-dependencies]  # add optional dependencies, e.g. to be installed as pip install fairchem.core[dev]
+[project.optional-dependencies]
 dev = ["pre-commit", "pytest", "pytest-cov", "coverage", "syrupy", "ruff==0.5.1"]
 docs = ["jupyter-book", "jupytext", "sphinx","sphinx-autoapi==3.3.3", "astroid<4", "umap-learn", "vdict", "ipywidgets"]
 adsorbml = ["dscribe","x3dase","scikit-image"]

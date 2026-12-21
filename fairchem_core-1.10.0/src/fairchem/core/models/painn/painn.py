@@ -1,33 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-
----
-
-MIT License
-
-Copyright (c) 2021 www.compscience.org
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-"""
 
 from __future__ import annotations
 
@@ -56,10 +26,6 @@ from .utils import get_edge_id, repeat_blocks
 
 @registry.register_model("painn")
 class PaiNN(nn.Module, GraphModelMixin):
-    r"""PaiNN model based on the description in Schütt et al. (2021):
-    Equivariant message passing for the prediction of tensorial properties
-    and molecular spectra, https://arxiv.org/abs/2102.03150.
-    """
 
     def __init__(
         self,
@@ -95,10 +61,8 @@ class PaiNN(nn.Module, GraphModelMixin):
         self.use_pbc = use_pbc
         self.use_pbc_single = use_pbc_single
 
-        # Borrowed from GemNet.
         self.symmetric_edge_symmetrization = False
 
-        #### Learnable parameters #############################################
 
         self.atom_emb = AtomEmbedding(hidden_channels, num_elements)
 
@@ -140,19 +104,14 @@ class PaiNN(nn.Module, GraphModelMixin):
         nn.init.xavier_uniform_(self.out_energy[2].weight)
         self.out_energy[2].bias.data.fill_(0)
 
-    # Borrowed from GemNet.
     def select_symmetric_edges(
         self, tensor, mask, reorder_idx, inverse_neg
     ) -> torch.Tensor:
-        # Mask out counter-edges
         tensor_directed = tensor[mask]
-        # Concatenate counter-edges after normal edges
         sign = 1 - 2 * inverse_neg
         tensor_cat = torch.cat([tensor_directed, sign * tensor_directed])
-        # Reorder everything so the edges of every image are consecutive
         return tensor_cat[reorder_idx]
 
-    # Borrowed from GemNet.
     def symmetrize_edges(
         self,
         edge_index,
@@ -162,17 +121,6 @@ class PaiNN(nn.Module, GraphModelMixin):
         reorder_tensors,
         reorder_tensors_invneg,
     ):
-        """
-        Symmetrize edges to ensure existence of counter-directional edges.
-
-        Some edges are only present in one direction in the data,
-        since every atom has a maximum number of neighbors.
-        If `symmetric_edge_symmetrization` is False,
-        we only use i->j edges here. So we lose some j->i edges
-        and add others by making it symmetric.
-        If `symmetric_edge_symmetrization` is True,
-        we always use both directions.
-        """
         num_atoms = batch_idx.shape[0]
 
         if self.symmetric_edge_symmetrization:
@@ -185,7 +133,6 @@ class PaiNN(nn.Module, GraphModelMixin):
                 dim=0,
             )
 
-            # Filter for unique edges
             edge_ids = get_edge_id(edge_index_bothdir, cell_offsets_bothdir, num_atoms)
             unique_ids, unique_inv = torch.unique(edge_ids, return_inverse=True)
             perm = torch.arange(
@@ -202,12 +149,10 @@ class PaiNN(nn.Module, GraphModelMixin):
             )
             edge_index_new = edge_index_bothdir[:, unique_idx]
 
-            # Order by target index
             edge_index_order = torch.argsort(edge_index_new[1])
             edge_index_new = edge_index_new[:, edge_index_order]
             unique_idx = unique_idx[edge_index_order]
 
-            # Subindex remaining tensors
             cell_offsets_new = cell_offsets_bothdir[unique_idx]
             reorder_tensors = [
                 self.symmetrize_tensor(tensor, unique_idx, False)
@@ -218,8 +163,6 @@ class PaiNN(nn.Module, GraphModelMixin):
                 for tensor in reorder_tensors_invneg
             ]
 
-            # Count edges per image
-            # segment_coo assumes sorted edge_index_new[1] and batch_idx
             ones = edge_index_new.new_ones(1).expand_as(edge_index_new[1])
             neighbors_per_atom = segment_coo(
                 ones, edge_index_new[1], dim_size=num_atoms
@@ -228,9 +171,7 @@ class PaiNN(nn.Module, GraphModelMixin):
                 neighbors_per_atom, batch_idx, dim_size=neighbors.shape[0]
             )
         else:
-            # Generate mask
             mask_sep_atoms = edge_index[0] < edge_index[1]
-            # Distinguish edges between the same (periodic) atom by ordering the cells
             cell_earlier = (
                 (cell_offsets[:, 0] < 0)
                 | ((cell_offsets[:, 0] == 0) & (cell_offsets[:, 1] < 0))
@@ -244,29 +185,23 @@ class PaiNN(nn.Module, GraphModelMixin):
             mask_same_atoms &= cell_earlier
             mask = mask_sep_atoms | mask_same_atoms
 
-            # Mask out counter-edges
             edge_index_new = edge_index[mask[None, :].expand(2, -1)].view(2, -1)
 
-            # Concatenate counter-edges after normal edges
             edge_index_cat = torch.cat(
                 [edge_index_new, edge_index_new.flip(0)],
                 dim=1,
             )
 
-            # Count remaining edges per image
             batch_edge = torch.repeat_interleave(
                 torch.arange(neighbors.size(0), device=edge_index.device),
                 neighbors,
             )
             batch_edge = batch_edge[mask]
-            # segment_coo assumes sorted batch_edge
-            # Factor 2 since this is only one half of the edges
             ones = batch_edge.new_ones(1).expand_as(batch_edge)
             neighbors_per_image = 2 * segment_coo(
                 ones, batch_edge, dim_size=neighbors.size(0)
             )
 
-            # Create indexing array
             edge_reorder_idx = repeat_blocks(
                 torch.div(neighbors_per_image, 2, rounding_mode="floor"),
                 repeats=2,
@@ -274,7 +209,6 @@ class PaiNN(nn.Module, GraphModelMixin):
                 repeat_inc=edge_index_new.size(1),
             )
 
-            # Reorder everything so the edges of every image are consecutive
             edge_index_new = edge_index_cat[:, edge_reorder_idx]
             cell_offsets_new = self.select_symmetric_edges(
                 cell_offsets, mask, edge_reorder_idx, True
@@ -288,12 +222,6 @@ class PaiNN(nn.Module, GraphModelMixin):
                 for tensor in reorder_tensors_invneg
             ]
 
-        # Indices for swapping c->a and a->c (for symmetric MP)
-        # To obtain these efficiently and without any index assumptions,
-        # we get order the counter-edge IDs and then
-        # map this order back to the edge IDs.
-        # Double argsort gives the desired mapping
-        # from the ordered tensor to the original tensor.
         edge_ids = get_edge_id(edge_index_new, cell_offsets_new, num_atoms)
         order_edge_ids = torch.argsort(edge_ids)
         inv_order_edge_ids = torch.argsort(order_edge_ids)
@@ -315,9 +243,6 @@ class PaiNN(nn.Module, GraphModelMixin):
     def generate_graph_values(self, data):
         graph = self.generate_graph(data)
 
-        # Unit vectors pointing from edge_index[1] to edge_index[0],
-        # i.e., edge_index[0] - edge_index[1] divided by the norm.
-        # make sure that the distances are not close to zero before dividing
         mask_zero = torch.isclose(graph.edge_distance, torch.tensor(0.0), atol=1e-6)
         graph.edge_distance[mask_zero] = 1.0e-6
         edge_vector = graph.edge_distance_vec / graph.edge_distance[:, None]
@@ -329,7 +254,6 @@ class PaiNN(nn.Module, GraphModelMixin):
                 f"sid={data.sid[empty_image]}, fid={data.fid[empty_image]}"
             )
 
-        # Symmetrize edges for swapping in symmetric message passing
         (
             edge_index,
             cell_offsets,
@@ -374,12 +298,11 @@ class PaiNN(nn.Module, GraphModelMixin):
         assert z.dim() == 1
         assert z.dtype == torch.long
 
-        edge_rbf = self.radial_basis(edge_dist)  # rbf * envelope
+        edge_rbf = self.radial_basis(edge_dist)
 
         x = self.atom_emb(z)
         vec = torch.zeros(x.size(0), 3, x.size(1), device=x.device)
 
-        #### Interaction blocks ###############################################
 
         for i in range(self.num_layers):
             dx, dvec = self.message_layers[i](x, vec, edge_index, edge_rbf, edge_vector)
@@ -394,7 +317,6 @@ class PaiNN(nn.Module, GraphModelMixin):
             vec = vec + dvec
             x = getattr(self, "upd_out_scalar_scale_%d" % i)(x)
 
-        #### Output block #####################################################
 
         per_atom_energy = self.out_energy(x).squeeze(1)
         energy = scatter(per_atom_energy, batch, dim=0)
@@ -453,12 +375,11 @@ class PaiNNBackbone(PaiNN, BackboneInterface):
         assert z.dim() == 1
         assert z.dtype == torch.long
 
-        edge_rbf = self.radial_basis(edge_dist)  # rbf * envelope
+        edge_rbf = self.radial_basis(edge_dist)
 
         x = self.atom_emb(z)
         vec = torch.zeros(x.size(0), 3, x.size(1), device=x.device)
 
-        #### Interaction blocks ###############################################
 
         for i in range(self.num_layers):
             dx, dvec = self.message_layers[i](x, vec, edge_index, edge_rbf, edge_vector)
@@ -511,10 +432,8 @@ class PaiNNMessage(MessagePassing):
     def forward(self, x, vec, edge_index, edge_rbf, edge_vector):
         xh = self.x_proj(self.x_layernorm(x))
 
-        # TODO(@abhshkdz): Nans out with AMP here during backprop. Debug / fix.
         rbfh = self.rbf_proj(edge_rbf)
 
-        # propagate_type: (xh: Tensor, vec: Tensor, rbfh_ij: Tensor, r_ij: Tensor)
         dx, dvec = self.propagate(
             edge_index,
             xh=xh,
@@ -580,8 +499,6 @@ class PaiNNUpdate(nn.Module):
         vec1, vec2 = torch.split(self.vec_proj(vec), self.hidden_channels, dim=-1)
         vec_dot = (vec1 * vec2).sum(dim=1) * self.inv_sqrt_h
 
-        # NOTE: Can't use torch.norm because the gradient is NaN for input = 0.
-        # Add an epsilon offset to make sure sqrt is always positive.
         x_vec_h = self.xvec_proj(
             torch.cat([x, torch.sqrt(torch.sum(vec2**2, dim=-2) + 1e-8)], dim=-1)
         )
@@ -622,11 +539,7 @@ class PaiNNOutput(nn.Module):
         return vec.squeeze()
 
 
-# Borrowed from TorchMD-Net
 class GatedEquivariantBlock(nn.Module):
-    """Gated Equivariant Block as defined in Schütt et al. (2021):
-    Equivariant message passing for the prediction of tensorial properties and molecular spectra
-    """
 
     def __init__(
         self,

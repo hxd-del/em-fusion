@@ -1,25 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-
-# Copyright (c) Meta, Inc. and its affiliates.
-# Borrowed from https://github.com/facebookresearch/pythia/blob/master/pythia/common/registry.py.
-
-Registry is central source of truth. Inspired from Redux's concept of
-global store, Registry maintains mappings of various information to unique
-keys. Special functions in registry can be used as decorators to register
-different kind of classes.
-
-Import the global registry object using
-
-``from fairchem.core.common.registry import registry``
-
-Various decorators for registry different kind of classes with unique keys
-
-- Register a model: ``@registry.register_model``
-"""
 
 from __future__ import annotations
 
@@ -31,10 +9,6 @@ NestedDict = dict[str, Union[str, Callable[..., Any], "NestedDict"]]
 
 
 def _get_absolute_mapping(name: str):
-    # in this case, the `name` should be the fully qualified name of the class
-    # e.g., `fairchem.core.tasks.base_task.BaseTask`
-    # we can use importlib to get the module (e.g., `fairchem.core.tasks.base_task`)
-    # and then import the class (e.g., `BaseTask`)
 
     module_name = ".".join(name.split(".")[:-1])
     class_name = name.split(".")[-1]
@@ -55,10 +29,8 @@ def _get_absolute_mapping(name: str):
 
 
 class Registry:
-    r"""Class for registry object which acts as central source of truth."""
 
     mapping: ClassVar[NestedDict] = {
-        # Mappings to respective classes.
         "task_name_mapping": {},
         "dataset_name_mapping": {},
         "loss_name_mapping": {},
@@ -70,16 +42,6 @@ class Registry:
 
     @classmethod
     def register_task(cls, name: str):
-        r"""Register a new task to registry with key 'name'
-        Args:
-            name: Key with which the task will be registered.
-        Usage::
-            from fairchem.core.common.registry import registry
-            from fairchem.core.tasks import BaseTask
-            @registry.register_task("train")
-            class TrainTask(BaseTask):
-                ...
-        """
 
         def wrap(func: Callable[..., R]) -> Callable[..., R]:
             cls.mapping["task_name_mapping"][name] = func
@@ -89,20 +51,6 @@ class Registry:
 
     @classmethod
     def register_dataset(cls, name: str):
-        r"""Register a dataset to registry with key 'name'
-
-        Args:
-            name: Key with which the dataset will be registered.
-
-        Usage::
-
-            from fairchem.core.common.registry import registry
-            from fairchem.core.datasets import BaseDataset
-
-            @registry.register_dataset("qm9")
-            class QM9(BaseDataset):
-                ...
-        """
 
         def wrap(func: Callable[..., R]) -> Callable[..., R]:
             cls.mapping["dataset_name_mapping"][name] = func
@@ -112,21 +60,6 @@ class Registry:
 
     @classmethod
     def register_loss(cls, name):
-        r"""Register a loss to registry with key 'name'
-
-        Args:
-            name: Key with which the loss will be registered.
-
-        Usage::
-
-            from fairchem.core.common.registry import registry
-            from torch import nn
-
-            @registry.register_loss("mae")
-            class MAELoss(nn.Module):
-                ...
-
-        """
 
         def wrap(func):
             from torch import nn
@@ -141,20 +74,6 @@ class Registry:
 
     @classmethod
     def register_model(cls, name: str):
-        r"""Register a model to registry with key 'name'
-
-        Args:
-            name: Key with which the model will be registered.
-
-        Usage::
-
-            from fairchem.core.common.registry import registry
-            from fairchem.core.modules.layers import CGCNNConv
-
-            @registry.register_model("cgcnn")
-            class CGCNN():
-                ...
-        """
 
         def wrap(func: Callable[..., R]) -> Callable[..., R]:
             cls.mapping["model_name_mapping"][name] = func
@@ -164,19 +83,6 @@ class Registry:
 
     @classmethod
     def register_logger(cls, name: str):
-        r"""Register a logger to registry with key 'name'
-
-        Args:
-            name: Key with which the logger will be registered.
-
-        Usage::
-
-            from fairchem.core.common.registry import registry
-
-            @registry.register_logger("wandb")
-            class WandBLogger():
-                ...
-        """
 
         def wrap(func: Callable[..., R]) -> Callable[..., R]:
             from fairchem.core.common.logger import Logger
@@ -189,19 +95,6 @@ class Registry:
 
     @classmethod
     def register_trainer(cls, name: str):
-        r"""Register a trainer to registry with key 'name'
-
-        Args:
-            name: Key with which the trainer will be registered.
-
-        Usage::
-
-            from fairchem.core.common.registry import registry
-
-            @registry.register_trainer("active_discovery")
-            class ActiveDiscoveryTrainer():
-                ...
-        """
 
         def wrap(func: Callable[..., R]) -> Callable[..., R]:
             cls.mapping["trainer_name_mapping"][name] = func
@@ -211,17 +104,6 @@ class Registry:
 
     @classmethod
     def register(cls, name: str, obj) -> None:
-        r"""Register an item to registry with key 'name'
-
-        Args:
-            name: Key with which the item will be registered.
-
-        Usage::
-
-            from fairchem.core.common.registry import registry
-
-            registry.register("config", {})
-        """
         path = name.split(".")
         current = cls.mapping["state"]
 
@@ -268,7 +150,6 @@ class Registry:
         if existing_mapping is not None:
             return existing_mapping
 
-        # mapping be class path of type `{module_name}.{class_name}` (e.g., `fairchem.core.trainers.ForcesTrainer`)
         if name.count(".") < 1:
             raise cls.__import_error(name, mapping_name)
 
@@ -303,21 +184,6 @@ class Registry:
 
     @classmethod
     def get(cls, name: str, default=None, no_warning: bool = False):
-        r"""Get an item from registry with key 'name'
-
-        Args:
-            name (string): Key whose value needs to be retrieved.
-            default: If passed and key is not in registry, default value will
-                     be returned with a warning. Default: None
-            no_warning (bool): If passed as True, warning when key doesn't exist
-                               will not be generated. Useful for cgcnn's
-                               internal operations. Default: False
-        Usage::
-
-            from fairchem.core.common.registry import registry
-
-            config = registry.get("config")
-        """
         original_name = name
         split_name = name.split(".")
         value = cls.mapping["state"]
@@ -339,16 +205,6 @@ class Registry:
 
     @classmethod
     def unregister(cls, name: str):
-        r"""Remove an item from registry with key 'name'
-
-        Args:
-            name: Key which needs to be removed.
-        Usage::
-
-            from fairchem.core.common.registry import registry
-
-            config = registry.unregister("config")
-        """
         return cls.mapping["state"].pop(name, None)
 
 

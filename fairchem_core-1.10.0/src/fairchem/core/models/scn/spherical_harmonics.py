@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -17,24 +11,12 @@ try:
     from e3nn import o3
     from e3nn.o3 import FromS2Grid, ToS2Grid
 
-    # Borrowed from e3nn @ 0.4.0:
-    # https://github.com/e3nn/e3nn/blob/0.4.0/e3nn/o3/_wigner.py#L10
-    # _Jd is a list of tensors of shape (2l+1, 2l+1)
     _Jd = torch.load(os.path.join(os.path.dirname(__file__), "Jd.pt"))
 except (ImportError, FileNotFoundError):
     logging.error("Invalid setup for SCN. Either the e3nn library or Jd.pt is missing.")
 
 
 class SphericalHarmonicsHelper:
-    """
-    Helper functions for spherical harmonics calculations and representations
-
-    Args:
-        lmax (int):             Maximum degree of the spherical harmonics
-        mmax (int):             Maximum order of the spherical harmonics
-        num_taps (int):         Number of taps or rotations (1 or otherwise set automatically based on mmax)
-        num_bands (int):        Number of bands used during message aggregation for the 1x1 pointwise convolution (1 or 2)
-    """
 
     def __init__(
         self,
@@ -57,7 +39,6 @@ class SphericalHarmonicsHelper:
         self.num_taps = num_taps
         self.num_bands = num_bands
 
-        # Make sure lmax is large enough to support the num_bands
         assert self.lmax - (self.num_bands - 1) >= 0
 
         self.sphere_basis = (self.lmax + 1) ** 2
@@ -73,11 +54,9 @@ class SphericalHarmonicsHelper:
     def InitWignerDMatrix(self, edge_rot_mat) -> None:
         self.device = edge_rot_mat.device
 
-        # Initialize matrix to combine the y-axis rotations during message passing
         self.mapping_y_rot, self.y_rotations = self.InitYRotMapping()
         self.num_y_rotations = len(self.y_rotations)
 
-        # Conversion from basis to grid respresentations
         self.grid_res = (self.lmax + 1) * 2
         self.to_grid_shb = torch.tensor([], device=self.device)
         self.to_grid_sha = torch.tensor([], device=self.device)
@@ -124,18 +103,14 @@ class SphericalHarmonicsHelper:
         for p in self.from_grid.parameters():
             p.detach()
 
-        # Compute subsets of Wigner matrices to use for messages
         wigner = torch.tensor([], device=self.device)
         wigner_inv = torch.tensor([], device=self.device)
 
         for y_rot in self.y_rotations:
-            # Compute rotation about y-axis
             y_rot_mat = self.RotationMatrix(0, y_rot, 0)
             y_rot_mat = y_rot_mat.repeat(len(edge_rot_mat), 1, 1)
-            # Add additional rotation about y-axis
             rot_mat = torch.bmm(y_rot_mat, edge_rot_mat)
 
-            # Compute Wigner matrices corresponding to the 3x3 rotation matrices
             wignerD = self.RotationToWignerDMatrix(rot_mat, 0, self.lmax)
 
             basis_in = torch.tensor([], device=self.device)
@@ -162,7 +137,6 @@ class SphericalHarmonicsHelper:
                     dim=0,
                 )
 
-            # Only keep the rows/columns of the matrices used given lmax and mmax
             wignerD_reduce = wignerD[:, basis_out.long(), :]
             wignerD_reduce = wignerD_reduce[:, :, basis_in.long()]
 
@@ -176,8 +150,6 @@ class SphericalHarmonicsHelper:
         self.wigner = wigner.detach()
         self.wigner_inv = wigner_inv.detach()
 
-    # If num_taps is greater than 1, calculate how to combine the different samples.
-    # Note the e3nn code flips the y-axis with the z-axis in the SCN paper description.
     def InitYRotMapping(self):
         if self.mmax == 0:
             y_rotations = torch.tensor([0.0], device=self.device)
@@ -205,7 +177,6 @@ class SphericalHarmonicsHelper:
                     device=self.device,
                 )
 
-                # m = 0
                 for l in range(self.lmax + 1):
                     offset = (l - 1) * 3 + 2
                     if l == 0:
@@ -215,7 +186,6 @@ class SphericalHarmonicsHelper:
                             1.0 / num_y_rotations
                         )
 
-                # m = -1
                 for l in range(1, self.lmax + 1):
                     offset = (l - 1) * 3 + 1
                     for y in range(num_y_rotations):
@@ -226,7 +196,6 @@ class SphericalHarmonicsHelper:
                             (offset + 2) + y * self.sphere_basis_reduce, offset
                         ] = math.sin(y_rotations[y]) / num_y_rotations
 
-                # m = 1
                 for l in range(1, self.lmax + 1):
                     offset = (l - 1) * 3 + 3
                     for y in range(num_y_rotations):
@@ -239,14 +208,12 @@ class SphericalHarmonicsHelper:
 
         return mapping_y_rot.detach(), y_rotations
 
-    # Simplified version of function from e3nn
     def ToGrid(self, x, channels) -> torch.Tensor:
         x = x.view(-1, self.sphere_basis, channels)
         x_grid = torch.einsum("mbi,zic->zbmc", self.to_grid_shb, x)
         x_grid = torch.einsum("am,zbmc->zbac", self.to_grid_sha, x_grid).contiguous()
         return x_grid.view(-1, self.num_bands * channels)
 
-    # Simplified version of function from e3nn
     def FromGrid(self, x_grid, channels) -> torch.Tensor:
         x_grid = x_grid.view(-1, self.grid_res, (self.grid_res + 1), channels)
         x = torch.einsum("am,zbac->zbmc", self.from_grid.sha, x_grid)
@@ -264,12 +231,10 @@ class SphericalHarmonicsHelper:
             1, self.num_y_rotations, 1, 1
         )
         x = x.view(-1, self.sphere_basis, num_channels)
-        # print('{} {}'.format(self.wigner.size(), x.size()))
         x_rot = torch.bmm(self.wigner, x)
         return x_rot.view(-1, self.sphere_basis_reduce * num_channels)
 
     def FlipGrid(self, grid, num_channels: int) -> torch.Tensor:
-        # lat long
         long_res = self.grid_res
         grid = grid.view(-1, self.grid_res, self.grid_res, num_channels)
         grid = torch.roll(grid, int(long_res // 2), 2)
@@ -331,11 +296,6 @@ class SphericalHarmonicsHelper:
         return wigner.detach()
 
 
-# Borrowed from e3nn @ 0.4.0:
-# https://github.com/e3nn/e3nn/blob/0.4.0/e3nn/o3/_wigner.py#L37
-#
-# In 0.5.0, e3nn shifted to torch.matrix_exp which is significantly slower:
-# https://github.com/e3nn/e3nn/blob/0.5.0/e3nn/o3/_wigner.py#L92
 def wigner_D(l, alpha, beta, gamma):
     if not l < len(_Jd):
         raise NotImplementedError(

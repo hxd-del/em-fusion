@@ -1,8 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -12,11 +7,6 @@ import torch
 
 
 class ForceScaler:
-    """
-    Scales up the energy and then scales down the forces
-    to prevent NaNs and infs in calculations using AMP.
-    Inspired by torch.GradScaler("cuda", args...).
-    """
 
     def __init__(
         self,
@@ -49,7 +39,6 @@ class ForceScaler:
             grad_outputs=torch.ones_like(energy_scaled),
             create_graph=True,
         )[0]
-        # (nAtoms, 3)
         return self.unscale(forces_scaled)
 
     def calc_forces_and_update(self, energy, pos):
@@ -57,7 +46,6 @@ class ForceScaler:
             found_nans_or_infs = True
             force_iters = 0
 
-            # Re-calculate forces until everything is nice and finite.
             while found_nans_or_infs:
                 forces = self.calc_forces(energy, pos)
 
@@ -65,7 +53,6 @@ class ForceScaler:
                 if found_nans_or_infs:
                     self.finite_force_results = 0
 
-                    # Prevent infinite loop
                     force_iters += 1
                     if force_iters == self.max_force_iters:
                         logging.warning(
@@ -74,7 +61,6 @@ class ForceScaler:
                         )
                         break
 
-                    # Delete graph to save memory
                     del forces
                 else:
                     self.finite_force_results += 1

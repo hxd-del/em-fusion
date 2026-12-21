@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -24,23 +18,15 @@ if TYPE_CHECKING:
 
 
 class Logger(ABC):
-    """Generic class to interface with various logging modules, e.g. wandb,
-    tensorboard, etc.
-    """
 
     def __init__(self, config) -> None:
         self.config = config
 
     @abstractmethod
     def watch(self, model, log_freq: int = 1000):
-        """
-        Monitor parameters and gradients.
-        """
+        pass
 
     def log(self, update_dict, step: int, split: str = ""):
-        """
-        Log some values.
-        """
         assert step is not None
         if split != "":
             new_dict = {}
@@ -117,8 +103,6 @@ class WandBLogger(Logger):
         step: int | None = None,
         commit: bool = False,
     ) -> None:
-        # cols are 1D list of N elements, data must be NxK where the number of cols must match cols
-        # see https://docs.wandb.ai/guides/tables
         table = wandb.Table(columns=cols, data=data)
         wandb.log({name: table}, step=step, commit=commit)
 
@@ -151,7 +135,6 @@ class TensorboardLogger(Logger):
         super().__init__(config)
         self.writer = SummaryWriter(self.config["cmd"]["logs_dir"])
 
-    # TODO: add a model hook for watching gradients.
     def watch(self, model, log_freq: int = 1000) -> bool:
         logging.warning("Model gradient logging to tensorboard not yet supported.")
         return False
@@ -179,20 +162,6 @@ class TensorboardLogger(Logger):
 
 
 class WandBSingletonLogger:
-    """
-    Singleton version of wandb logger, this forces a single instance of the logger to be created and used from anywhere in the code (not just from the trainer).
-    This will replace the original WandBLogger.
-
-    We initialize wandb instance somewhere in the trainer/runner globally:
-
-    WandBSingletonLogger.init_wandb(...)
-
-    Then from anywhere in the code we can fetch the singleton instance and log to wandb,
-    note this allows you to log without knowing explicitly which step you are on
-    see: https://docs.wandb.ai/ref/python/log/#the-wb-step for more details
-
-    WandBSingletonLogger.get_instance().log({"some_value": value}, commit=False)
-    """
 
     _instance = None
 
@@ -238,23 +207,17 @@ class WandBSingletonLogger:
     def log(
         self, update_dict: dict, step: int | None = None, commit=False, split: str = ""
     ) -> None:
-        # HACK: this is really ugly logic here for backward compat but we should get rid of.
-        # the split string shouldn't inserted here
         if split != "":
             new_dict = {}
             for key in update_dict:
                 new_dict[f"{split}/{key}"] = update_dict[key]
             update_dict = new_dict
 
-        # if step is not specified, wandb will use an auto-incremented step: https://docs.wandb.ai/ref/python/log/
-        # otherwise the user must increment it manually (not recommended)
         wandb.log(update_dict, step=step, commit=commit)
 
     def log_table(
         self, name: str, cols: list, data: list, step: int | None = None, commit=False
     ) -> None:
-        # cols are 1D list of N elements, data must be NxK where the number of cols must match cols
-        # see https://docs.wandb.ai/guides/tables
         table = wandb.Table(columns=cols, data=data)
         wandb.log({name: table}, step=step, commit=commit)
 
@@ -281,7 +244,6 @@ class WandBSingletonLogger:
         art.save()
 
 
-# convienience function for logging stats with WandBSingletonLogger
 def log_stats(x: torch.Tensor, prefix: str):
     if distutils.is_master() and WandBSingletonLogger._instance is not None:
         WandBSingletonLogger.get_instance().log(

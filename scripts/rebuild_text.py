@@ -1,47 +1,3 @@
-"""
-rebuild_text.py
----------------
-重建 CatBERT 三段文本的第三段（位点 / 近邻信息）。
-
-两个动机
-========
-
-1) 28.6% 的样本第三段为空
-   实测 data/train_100k.parquet 中 28.6% 的样本第三段是 `[] []`，例如
-       "NH [SEP] Al20Rh8 (2 1 1) [SEP] [] []"
-   位点信息恰恰是文本相对几何读出最具互补性的部分，缺失可惜。
-
-2) 现有文本疑似来自弛豫结构（标签泄漏）
-   反向验证：以「共价半径之和」为键判据、最小镜像 PBC 距离，
-   在已有文本的样本上重建第三段并与原文本比对：
-
-       坐标来源      tol    位型一致    结合元素一致
-       pos (初始)    1.00     ~42%         ~17%
-       pos_relaxed   1.00    89.5%        98.2%
-
-   元素一致率 98.2% 基本锁定了原始构造规则：
-       键 ⇔ d(i,j) <= r_cov(i) + r_cov(j)，坐标取 **pos_relaxed**。
-
-   IS2RE 任务的输入只有初始结构，因此原文本携带了弛豫后几何的信息，
-   构成对 y_relaxed 的**标签泄漏**：多模态增益可能部分来自泄漏而非化学语义。
-
-   本脚本默认 --source init，即只用初始结构重建**全部**样本的第三段，
-   产出无泄漏文本；--source relaxed 可复现原始（泄漏）版本作对照。
-
-使用方式
-========
-    # 1. 验证重建规则（在已有文本的样本上比对）
-    python scripts/rebuild_text.py --validate 600 --source relaxed --bond-tol 1.0
-
-    # 2. 生成无泄漏文本（推荐，重建所有样本）
-    python scripts/rebuild_text.py \
-        --parquet data/train_100k.parquet \
-        --out data/train_100k_init.parquet \
-        --source init --mode all
-
-    # 3. 仅补全空段、保留原有文本（不消除泄漏）
-    python scripts/rebuild_text.py --source relaxed --mode fill
-"""
 
 from __future__ import annotations
 
@@ -57,7 +13,6 @@ from ase.data import chemical_symbols, covalent_radii
 EMPTY_MARKER = "[] []"
 SITE_NAMES = {1: "atop", 2: "bridge"}
 
-# 最小镜像卷积所需的 27 个相邻晶胞平移
 _CELL_OFFSETS = np.array(
     [[i, j, k] for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)],
     dtype=float,
@@ -65,15 +20,13 @@ _CELL_OFFSETS = np.array(
 
 
 def site_name(n: int) -> str:
-    """单个吸附原子键合的表面原子数 → 位型。"""
     return SITE_NAMES.get(n, "hollow")
 
 
 def _min_image_dist(pos: np.ndarray, cell: np.ndarray, src: int, targets: np.ndarray):
-    """src 原子到 targets 各原子的最小镜像距离（考虑 PBC）。"""
-    shifts = _CELL_OFFSETS @ cell                            # (27, 3)
+    shifts = _CELL_OFFSETS @ cell
     delta = pos[targets][None, :, :] + shifts[:, None, :] - pos[src]
-    return np.linalg.norm(delta, axis=-1).min(axis=0)        # (len(targets),)
+    return np.linalg.norm(delta, axis=-1).min(axis=0)
 
 
 def build_third_segment(
@@ -81,16 +34,6 @@ def build_third_segment(
     source: str = "init",
     bond_tol: float = 1.0,
 ) -> tuple[str, bool]:
-    """
-    重建第三段：`[结合吸附原子 + 结合表面原子 + 位型] [次邻近表面原子]`
-
-    参数
-    ----
-    source   : "init" 用 pos（无泄漏）；"relaxed" 用 pos_relaxed（复现原始）
-    bond_tol : 键判据 d <= bond_tol · (r_cov_i + r_cov_j)
-
-    返回 (segment, ok)；ok=False 表示无吸附质或未检出任何键。
-    """
     key = "pos_relaxed" if source == "relaxed" else "pos"
     if rec.get(key) is None:
         return EMPTY_MARKER, False
@@ -107,7 +50,6 @@ def build_third_segment(
 
     radii = covalent_radii[np.clip(z, 0, len(covalent_radii) - 1)]
 
-    # 吸附原子 → 表面原子 的键
     per_ads: dict[int, np.ndarray] = {}
     for a in ads_idx:
         dmin = _min_image_dist(pos, cell, a, slab_idx)
@@ -121,7 +63,6 @@ def build_third_segment(
     binding_slab = sorted({int(s) for v in per_ads.values() for s in v})
     site = site_name(max(len(v) for v in per_ads.values()))
 
-    # 次邻近：与结合表面原子成键、且不在结合层内的其他表面原子
     binding_set = set(binding_slab)
     neighbors: set[int] = set()
     rest = np.array([i for i in slab_idx if int(i) not in binding_set], dtype=int)
@@ -192,7 +133,6 @@ class LmdbReader:
 
 
 def run_validate(df: pd.DataFrame, reader: LmdbReader, n: int, source: str, bond_tol: float):
-    """在已有完整文本的样本上重建并比对，用于确认规则与坐标来源。"""
     complete = df[~df["string"].str.contains(r"\[\] \[\]", regex=True)].head(n)
     print(f"[validate] {len(complete)} 条已有文本样本 | source={source} bond_tol={bond_tol}")
 
@@ -290,7 +230,6 @@ def main():
             continue
         seg3, ok = build_third_segment(rec, args.source, args.bond_tol)
         if not ok:
-            # 保持原样（可能本就为空）；标记为不完整
             complete_flags[pos_i] = 0
             failed_n += 1
             continue

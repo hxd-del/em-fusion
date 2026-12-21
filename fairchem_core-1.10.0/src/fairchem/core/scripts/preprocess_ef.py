@@ -1,7 +1,3 @@
-"""
-Creates LMDB files with extracted graph features from provided *.extxyz files
-for the S2EF task.
-"""
 
 from __future__ import annotations
 
@@ -47,11 +43,9 @@ def write_images_to_lmdb(mp_arg):
             sid = int(frame_log[0].split("random")[1])
             fid = int(frame_log[1].split("frame")[1])
             data_object = a2g.convert(frame)
-            # add atom tags
             data_object.tags = torch.LongTensor(frame.get_tags())
             data_object.sid = sid
             data_object.fid = fid
-            # subtract off reference energy
             if args.ref_energy and not args.test_data:
                 ref_energy = float(frame_log[2])
                 data_object.energy -= ref_energy
@@ -66,7 +60,6 @@ def write_images_to_lmdb(mp_arg):
             sampled_ids.append(",".join(frame_log[:2]) + "\n")
             pbar.update(1)
 
-    # Save count of objects in lmdb.
     txn = db.begin(write=True)
     txn.put("length".encode("ascii"), pickle.dumps(idx, protocol=-1))
     txn.commit()
@@ -84,7 +77,6 @@ def main(args: argparse.Namespace) -> None:
     if args.num_workers > len(xyz_logs):
         args.num_workers = len(xyz_logs)
 
-    # Initialize feature extractor.
     a2g = AtomsToGraphs(
         max_neigh=50,
         radius=6,
@@ -95,19 +87,15 @@ def main(args: argparse.Namespace) -> None:
         r_edges=args.get_edges,
     )
 
-    # Create output directory if it doesn't exist.
     os.makedirs(os.path.join(args.out_path), exist_ok=True)
 
-    # Initialize lmdb paths
     db_paths = [
         os.path.join(args.out_path, "data.%04d.lmdb" % i)
         for i in range(args.num_workers)
     ]
 
-    # Chunk the trajectories into args.num_workers splits
     chunked_txt_files = np.array_split(xyz_logs, args.num_workers)
 
-    # Extract features
     sampled_ids, idx = [[]] * args.num_workers, [0] * args.num_workers
 
     pool = mp.Pool(args.num_workers)
@@ -126,7 +114,6 @@ def main(args: argparse.Namespace) -> None:
     op = list(zip(*pool.imap(write_images_to_lmdb, mp_args)))
     sampled_ids, idx = list(op[0]), list(op[1])
 
-    # Log sampled image, trajectory trace
     for j, i in enumerate(range(args.num_workers)):
         with open(os.path.join(args.out_path, "data_log.%04d.txt" % i), "w") as ids_log:
             ids_log.writelines(sampled_ids[j])

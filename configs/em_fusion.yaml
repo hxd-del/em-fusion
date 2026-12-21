@@ -1,10 +1,3 @@
-# EM-Fusion 训练配置 —— CatBERT 三段范式文本（parquet）+ OC20 LMDB 几何
-#
-# 文本分支输入：data/train_100k.parquet（CatBERT 三段范式，通过 sid 与 LMDB 几何关联）
-#   三段格式："吸附质 [SEP] 体相化学式+米勒指数 [SEP] [吸附原子+结合原子+位型] [近邻表面原子]"
-# 验证集：IS2RE 四个标准验证集（val_id / val_ood_ads / val_ood_cat / val_ood_both），
-#   每个验证集都有独立 LMDB + CatBERT 文本 parquet，评估时分别输出指标。
-# CUDA_VISIBLE_DEVICES=6,7 python scripts/train.py --config configs/em_fusion.yaml
 
 seed: 42
 run_name: "em_fusion_scratch"
@@ -14,20 +7,11 @@ wandb_project: "em-fusion-oc20"
 
 data:
   train_lmdb:          "data/100k/train/data.lmdb"
-  # 无泄漏文本（scripts/rebuild_text.py --source init 产出）。
-  #   反向验证发现原始 data/train_100k.parquet 的位点段由 pos_relaxed 生成
-  #   （结合元素一致率 98.2%），对 IS2RE 构成标签泄漏；*_init.parquet 仅用
-  #   初始结构重建，并带 text_complete 列。原文件可作泄漏对照实验。
   train_text_parquet:  "data/train_100k_init.parquet"
-  # 文本实测词数均值 14.2 / p95 24 / max 46，64 已足够且省算力
   max_text_len:        64
-  num_workers:         4               # 2 GPU 时 8 worker×5 loader 容易把 RSS 打满后被 OOM killer 杀掉
-  # 去掉第一段吸附质名（换成 [UNK]）。100k 实验显示 Fusion 在 ood_ads 掉点，
-  # 是因为模型把分子名当成残差查表键；掩码后文本只能用晶面/位点。
+  num_workers:         4
   mask_adsorbate:      true
-  # text_cache_dir:    "data/text_cache/train"   # 可选：仅缓存句级特征，会退回单向量融合
 
-  # IS2RE 四个验证集（每个都评估并单独输出结果）
   val_sets:
     - name: "val_id"
       lmdb: "data/val_id/data.lmdb"
@@ -45,7 +29,6 @@ data:
 model:
   use_text_branch:  true
   text_only:        false
-  # false：不读 eq2_31M 和 MatBERT 的 pytorch_model.bin。分词器和 BertConfig 仍用本地目录。
   load_pretrained:  false
   matbert_name:     "matBert/matbert-base-uncased"
   eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
@@ -53,66 +36,40 @@ model:
   num_attn_heads:   8
   dropout:          0.1
 
-  # 几何读出：
-  #   multi = tag 感知三路池化（吸附质/表面/体相）+ 注意力池化，共 4 个 token。
-  #   全原子均值会把吸附位点稀释到约 6%（实测 18/299 原子），故默认 multi。
-  #   geo_max_degree>0 追加各 l 阶通道范数（旋转不变），补回仅取 l=0 丢失的角度信息。
-  geo_pool_mode:    "multi"     # multi | mean（mean 为原始实现，用于消融）
-  geo_max_degree:   2           # 0 表示只用 l=0 标量
-  # 随机初始化必须全量更新，不能冻住。
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
   freeze_equiformer: false
   freeze_energy_block: false
   num_unfrozen_blocks: 2
 
-  # 融合方式：
-  #   xattn  = token 级双向跨注意力 + FiLM + 逐通道门控
-  #   concat = Concat-MLP 对照（数学上已覆盖任意线性混合 + MLP）
-  fusion_type:      "xattn"     # xattn | concat
-  use_token_fusion: true        # false 则退回单向量（注意力会退化为线性映射）
-  use_gate:         true        # false 即 w/o gate 消融（等权平均）
-  use_film:         true        # false 即 w/o FiLM 消融
-  # 对比对齐用独立投影头的维度。直接在融合输入上做 NT-Xent 会推动两模态
-  # 冗余（I(g;t) 最大化），与融合所需的互补性相矛盾，故改用独立头。
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
   align_dim:        128
 
-  # 残差融合：Ê = Ê_geo + keep·σ·Δ_text。文本不再改写几何主干。
   use_residual_fusion: true
-  text_dropout:     0.3         # 训练时按样本关闭文本残差，让 Δ_text 可学成 0
+  text_dropout:     0.3
 
-  # E_base 标定（由 scripts/diagnose_ebase.py 产出）
-  #   eq2_31M_ec4_allmd 是 S2EF 权重，作用在 IS2RE 初始结构上预测的是
-  #   E(initial) ≈ y_init（实测 MAE 0.29 eV），而非目标 y_relaxed。
-  #   实测最优仿射 y_relaxed ≈ 0.147·E_base - 2.176，故必须标定而非直接相加。
-  # 随机能量头不再作为锚点。标定文件只提供标签均值和残差尺度，不加载模型权重。
   ebase_calib:      "checkpoints/ebase_calibration.json"
   use_ebase:        false
 
 training:
   max_epochs:    30
-  # GPU 6/7 各约剩 67GB。Equiformer 与 MatBERT 都反传时，每卡 32 会在第一层前向溢出。
-  # 有效 batch = 4 × 2 × 16 = 128，大于原来的 32 × 2 × 1 = 64。
   batch_size:    4
   num_gpus:      2
   precision:     "bf16-mixed"
   lr_equiformer: 1.0e-4
-  lr_matbert:    1.0e-4      # 随机初始化，与融合层同学习率
+  lr_matbert:    1.0e-4
   lr_fusion:     1.0e-4
   lr_min:        1.0e-6
   weight_decay:  1.0e-2
   grad_clip:     1.0
   grad_accum:    16
-  min_epochs:            20   # 此前不触发早停，给几何头足够步数
+  min_epochs:            20
   early_stop_patience:   15
-  # 残差融合时给 Ê_geo 单独 Huber，避免主干被 Δ 带浅（v2 train MAE 0.661 vs Geo-Only 0.572）。
-  # Geo-Only / Text-Only / use_residual_fusion=false 时 trainer 会强制为 0。
   geo_aux_lambda: 1.0
-  # huber_delta 以 res_std 为单位（无量纲，见 losses.HuberLoss）。
-  # 原先 0.1 eV 相对 2.2 eV 的残差尺度过小，等价于纯 L1、δ 实际失效。
   huber_delta:   1.0
-  # 对齐会把几何推向「认训练分子名」，与残差融合的互补目标相反，默认关闭。
-  # 早停 / ModelCheckpoint 监控 val/mae_mean（四个验证集宏平均）。
-  # 训练结束只保留 output_dir/best.ckpt；lightning_logs 保留 hparams.yaml、
-  # 每轮 metrics.csv、loss.svg / mae.svg；TensorBoard 事件只留 best 那一轮。
   align_beta:    0.0
   temperature:   0.07
-  compile_model: false       # torch.compile 加速（PyTorch >= 2.0）
+  compile_model: false

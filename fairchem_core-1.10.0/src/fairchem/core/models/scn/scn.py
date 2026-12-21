@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -34,38 +28,6 @@ with contextlib.suppress(ImportError):
 
 @registry.register_model("scn")
 class SphericalChannelNetwork(nn.Module, GraphModelMixin):
-    """Spherical Channel Network
-    Paper: Spherical Channels for Modeling Atomic Interactions
-
-    Args:
-        use_pbc (bool):         Use periodic boundary conditions
-        use_pbc_single (bool):         Process batch PBC graphs one at a time
-        regress_forces (bool):  Compute forces
-        otf_graph (bool):       Compute graph On The Fly (OTF)
-        max_num_neighbors (int): Maximum number of neighbors per atom
-        cutoff (float):         Maximum distance between nieghboring atoms in Angstroms
-        max_num_elements (int): Maximum atomic number
-
-        num_interactions (int): Number of layers in the GNN
-        lmax (int):             Maximum degree of the spherical harmonics (1 to 10)
-        mmax (int):             Maximum order of the spherical harmonics (0 or 1)
-        num_resolutions (int):  Number of resolutions used to compute messages, further away atoms has lower resolution (1 or 2)
-        sphere_channels (int):  Number of spherical channels
-        sphere_channels_reduce (int): Number of spherical channels used during message passing (downsample or upsample)
-        hidden_channels (int):  Number of hidden units in message passing
-        num_taps (int):         Number of taps or rotations used during message passing (1 or otherwise set automatically based on mmax)
-
-        use_grid (bool):        Use non-linear pointwise convolution during aggregation
-        num_bands (int):        Number of bands used during message aggregation for the 1x1 pointwise convolution (1 or 2)
-
-        num_sphere_samples (int): Number of samples used to approximate the integration of the sphere in the output blocks
-        num_basis_functions (int): Number of basis functions used for distance and atomic number blocks
-        distance_function ("gaussian", "sigmoid", "linearsigmoid", "silu"):  Basis function used for distances
-        basis_width_scalar (float): Width of distance basis function
-        distance_resolution (float): Distance between distance basis functions in Angstroms
-
-        show_timing_info (bool): Show timing and memory info
-    """
 
     energy_fc1: nn.Linear
     energy_fc2: nn.Linear
@@ -131,12 +93,10 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
         self.use_grid = use_grid
         self.distance_function = distance_function
 
-        # variables used for display purposes
         self.counter = 0
 
         self.act = nn.SiLU()
 
-        # Weights for message initialization
         self.sphere_embedding = nn.Embedding(
             self.max_num_elements, self.sphere_channels
         )
@@ -182,7 +142,7 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
         if num_resolutions == 1:
             self.num_resolutions = 1
             self.hidden_channels_list = torch.tensor([self.hidden_channels])
-            self.lmax_list = torch.tensor([self.lmax, -1])  # always end with -1
+            self.lmax_list = torch.tensor([self.lmax, -1])
             self.cutoff_list = torch.tensor([self.max_num_neighbors - 0.01])
         if num_resolutions == 2:
             self.num_resolutions = 2
@@ -221,12 +181,10 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
             )
             self.edge_blocks.append(block)
 
-        # Energy estimation
         self.energy_fc1 = nn.Linear(self.sphere_channels, self.sphere_channels)
         self.energy_fc2 = nn.Linear(self.sphere_channels, self.sphere_channels_reduce)
         self.energy_fc3 = nn.Linear(self.sphere_channels_reduce, 1)
 
-        # Force estimation
         if self.regress_forces:
             self.force_fc1 = nn.Linear(self.sphere_channels, self.sphere_channels)
             self.force_fc2 = nn.Linear(
@@ -239,7 +197,6 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
         self.device = data.pos.device
         self.num_atoms = len(data.batch)
         self.batch_size = len(data.natoms)
-        # torch.autograd.set_detect_anomaly(True)
 
         start_time = time.time()
 
@@ -257,23 +214,17 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
 
         return outputs
 
-    # restructure forward helper for conditional grad
     def _forward_helper(self, data):
         atomic_numbers = data.atomic_numbers.long()
         num_atoms = len(atomic_numbers)
         pos = data.pos
         graph = self.generate_graph(data)
 
-        ###############################################################
-        # Initialize data structures
-        ###############################################################
 
-        # Calculate which message block each edge should use. Based on edge distance rank.
         edge_rank = self._rank_edge_distances(
             graph.edge_distance, graph.edge_index, self.max_num_neighbors
         )
 
-        # Reorder edges so that they are grouped by distance rank (lowest to highest)
         last_cutoff = -0.1
         message_block_idx = torch.zeros(len(graph.edge_distance), device=pos.device)
         edge_distance_reorder = torch.tensor([], device=self.device)
@@ -320,20 +271,14 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
         edge_distance = edge_distance_reorder
         edge_distance_vec = edge_distance_vec_reorder
 
-        # Compute 3x3 rotation matrix per edge
         edge_rot_mat = self._init_edge_rot_mat(data, edge_index, edge_distance_vec)
 
-        # Initialize the WignerD matrices and other values for spherical harmonic calculations
         for i in range(self.num_resolutions):
             self.sphharm_list[i].InitWignerDMatrix(
                 edge_rot_mat[cutoff_index[i] : cutoff_index[i + 1]],
             )
 
-        ###############################################################
-        # Initialize node embeddings
-        ###############################################################
 
-        # Init per node representations using an atomic number based embedding
         x = torch.zeros(
             num_atoms,
             self.sphere_basis,
@@ -342,9 +287,6 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
         )
         x[:, 0, :] = self.sphere_embedding(atomic_numbers)
 
-        ###############################################################
-        # Update spherical node embeddings
-        ###############################################################
         for i, interaction in enumerate(self.edge_blocks):
             if i > 0:
                 x = x + interaction(
@@ -355,17 +297,12 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
                     x, atomic_numbers, edge_distance, edge_index, cutoff_index
                 )
 
-        ###############################################################
-        # Estimate energy and forces using the node embeddings
-        ###############################################################
 
-        # Create a roughly evenly distributed point sampling of the sphere
         sphere_points = CalcSpherePoints(self.num_sphere_samples, x.device).detach()
         sphharm_weights = o3.spherical_harmonics(
             torch.arange(0, self.lmax + 1).tolist(), sphere_points, normalize=False
         ).detach()
 
-        # Energy estimation
         node_energy = torch.einsum("abc, pb->apc", x, sphharm_weights).contiguous()
         node_energy = node_energy.view(-1, self.sphere_channels)
         node_energy = self.act(self.energy_fc1(node_energy))
@@ -378,7 +315,6 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
 
         outputs = {"energy": energy}
 
-        # Force estimation
         if self.regress_forces:
             forces = torch.einsum("abc, pb->apc", x, sphharm_weights).contiguous()
             forces = forces.view(-1, self.sphere_channels)
@@ -411,8 +347,6 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
         edge_vec_2 = edge_vec_2 / (
             torch.sqrt(torch.sum(edge_vec_2**2, dim=1)).view(-1, 1)
         )
-        # Create two rotated copys of the random vectors in case the random vector is aligned with norm_x
-        # With two 90 degree rotated vectors, at least one should not be aligned with norm_x
         edge_vec_2b = edge_vec_2.clone()
         edge_vec_2b[:, 0] = -edge_vec_2[:, 1]
         edge_vec_2b[:, 1] = edge_vec_2[:, 0]
@@ -428,7 +362,6 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
         edge_vec_2 = torch.where(torch.gt(vec_dot, vec_dot_c), edge_vec_2c, edge_vec_2)
 
         vec_dot = torch.abs(torch.sum(edge_vec_2 * norm_x, dim=1))
-        # Check the vectors aren't aligned
         assert torch.max(vec_dot) < 0.99
 
         norm_z = torch.cross(norm_x, edge_vec_2, dim=1)
@@ -450,8 +383,6 @@ class SphericalChannelNetwork(nn.Module, GraphModelMixin):
         self, edge_distance, edge_index, max_num_neighbors: int
     ) -> torch.Tensor:
         device = edge_distance.device
-        # Create an index map to map distances from atom_distance to distance_sort
-        # index_sort_map assumes index to be sorted
         output, num_neighbors = torch.unique(edge_index[1], return_counts=True)
         index_neighbor_offset = torch.cumsum(num_neighbors, dim=0) - num_neighbors
         index_neighbor_offset_expand = torch.repeat_interleave(
@@ -523,7 +454,6 @@ class EdgeBlock(torch.nn.Module):
         self.use_grid = use_grid
         self.num_gaussians = num_gaussians
 
-        # Edge features
         self.dist_block = DistanceBlock(
             self.num_gaussians,
             self.num_basis_functions,
@@ -532,7 +462,6 @@ class EdgeBlock(torch.nn.Module):
             self.act,
         )
 
-        # Create a message block for each cutoff
         self.message_blocks = nn.ModuleList()
         for i in range(self.num_resolutions):
             block = MessageBlock(
@@ -544,8 +473,6 @@ class EdgeBlock(torch.nn.Module):
             )
             self.message_blocks.append(block)
 
-        # Downsampling number of sphere channels
-        # Make sure bias is false unless equivariance is lost
         if self.sphere_channels != self.sphere_channels_reduce:
             self.downsample = nn.Linear(
                 self.sphere_channels,
@@ -558,9 +485,7 @@ class EdgeBlock(torch.nn.Module):
                 bias=False,
             )
 
-        # Use non-linear message aggregation?
         if self.use_grid:
-            # Network for each node to combine edge messages
             self.fc1_sphere = nn.Linear(
                 self.sphharm_list[0].num_bands * 2 * self.sphere_channels_reduce,
                 self.sphharm_list[0].num_bands * 2 * self.sphere_channels_reduce,
@@ -583,9 +508,6 @@ class EdgeBlock(torch.nn.Module):
         edge_index,
         cutoff_index,
     ):
-        ###############################################################
-        # Update spherical node embeddings
-        ###############################################################
 
         x_edge = self.dist_block(
             edge_distance,
@@ -618,13 +540,11 @@ class EdgeBlock(torch.nn.Module):
                 edge_index[:, start_idx:end_idx],
             )
 
-            # Sum all incoming edges to the target nodes
             x_new[:, 0 : self.sphharm_list[i].sphere_basis, :].index_add_(
                 0, edge_index[1, start_idx:end_idx], x_message.to(x_new.dtype)
             )
 
         if self.use_grid:
-            # Feed in the spherical functions from the previous time step
             x_grid = self.sphharm_list[0].ToGrid(x_down, self.sphere_channels_reduce)
             x_grid = torch.cat(
                 [
@@ -662,7 +582,6 @@ class MessageBlock(torch.nn.Module):
 
         self.fc1_dist = nn.Linear(num_basis_functions, self.hidden_channels)
 
-        # Network for each edge to compute edge messages
         self.fc1_edge_proj = nn.Linear(
             2 * self.sphharm.sphere_basis_reduce * self.sphere_channels_reduce,
             self.hidden_channels,
@@ -681,19 +600,14 @@ class MessageBlock(torch.nn.Module):
         x_edge,
         edge_index,
     ):
-        ###############################################################
-        # Compute messages
-        ###############################################################
         x_edge = self.act(self.fc1_dist(x_edge))
 
         x_source = x[edge_index[0, :]]
         x_target = x[edge_index[1, :]]
 
-        # Rotate the spherical harmonic basis functions to align with the edge
         x_msg_source = self.sphharm.Rotate(x_source)
         x_msg_target = self.sphharm.Rotate(x_target)
 
-        # Compute messages
         x_message = torch.cat([x_msg_source, x_msg_target], dim=1)
         x_message = self.act(self.fc1_edge_proj(x_message))
         x_message = (
@@ -704,11 +618,9 @@ class MessageBlock(torch.nn.Module):
         x_message = self.act(self.fc1_edge(x_message))
         x_message = self.act(self.fc2_edge(x_message))
 
-        # Combine the rotated versions of the messages
         x_message = x_message.view(-1, self.sphere_channels_reduce)
         x_message = self.sphharm.CombineYRotations(x_message)
 
-        # Rotate the spherical harmonic basis functions back to global coordinate frame
         return self.sphharm.RotateInv(x_message)
 
 

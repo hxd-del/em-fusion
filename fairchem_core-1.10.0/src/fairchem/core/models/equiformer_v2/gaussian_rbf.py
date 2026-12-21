@@ -10,7 +10,6 @@ def gaussian(x: torch.Tensor, mean, std) -> torch.Tensor:
     return torch.exp(-0.5 * (((x - mean) / std) ** 2)) / (a * std)
 
 
-# From Graphormer
 class GaussianRadialBasisLayer(torch.nn.Module):
     def __init__(self, num_basis: int, cutoff: float) -> None:
         super().__init__()

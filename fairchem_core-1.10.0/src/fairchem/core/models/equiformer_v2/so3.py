@@ -1,15 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-
-
-TODO:
-    1. Simplify the case when `num_resolutions` == 1.
-    2. Remove indexing when the shape is the same.
-    3. Move some functions outside classes and to separate files.
-"""
 
 from __future__ import annotations
 
@@ -29,13 +17,6 @@ from .wigner import wigner_D
 
 
 class CoefficientMappingModule(torch.nn.Module):
-    """
-    Helper module for coefficients used to reshape lval <--> m and to get coefficients of specific degree or order
-
-    Args:
-        lmax_list (list:int):   List of maximum degree of the spherical harmonics
-        mmax_list (list:int):   List of maximum order of the spherical harmonics
-    """
 
     def __init__(
         self,
@@ -48,10 +29,8 @@ class CoefficientMappingModule(torch.nn.Module):
         self.mmax_list = mmax_list
         self.num_resolutions = len(lmax_list)
 
-        # Temporarily use `cpu` as device and this will be overwritten.
         self.device = "cpu"
 
-        # Compute the degree (lval) and order (m) for each entry of the embedding
         l_harmonic = torch.tensor([], device=self.device).long()
         m_harmonic = torch.tensor([], device=self.device).long()
         m_complex = torch.tensor([], device=self.device).long()
@@ -70,12 +49,9 @@ class CoefficientMappingModule(torch.nn.Module):
             offset = len(l_harmonic)
 
         num_coefficients = len(l_harmonic)
-        # `self.to_m` moves m components from different L to contiguous index
         to_m = torch.zeros([num_coefficients, num_coefficients], device=self.device)
         m_size = torch.zeros([max(self.mmax_list) + 1], device=self.device).long()
 
-        # The following is implemented poorly - very slow. It only gets called
-        # a few times so haven't optimized.
         offset = 0
         for m in range(max(self.mmax_list) + 1):
             idx_r, idx_i = self.complex_idx(m, -1, m_complex, l_harmonic)
@@ -92,7 +68,6 @@ class CoefficientMappingModule(torch.nn.Module):
 
         to_m = to_m.detach()
 
-        # save tensors and they will be moved to GPU
         self.register_buffer("l_harmonic", l_harmonic)
         self.register_buffer("m_harmonic", m_harmonic)
         self.register_buffer("m_complex", m_complex)
@@ -100,34 +75,25 @@ class CoefficientMappingModule(torch.nn.Module):
         self.register_buffer("to_m", to_m)
         self.register_buffer("m_size", m_size)
 
-        # for caching the output of `coefficient_idx`
         self.lmax_cache, self.mmax_cache = None, None
         self.mask_indices_cache = None
         self.rotate_inv_rescale_cache = None
 
-    # Return mask containing coefficients of order m (real and imaginary parts)
     def complex_idx(self, m: int, lmax: int, m_complex, l_harmonic):
-        """
-        Add `m_complex` and `l_harmonic` to the input arguments
-        since we cannot use `self.m_complex`.
-        """
         if lmax == -1:
             lmax = max(self.lmax_list)
 
         indices = torch.arange(len(l_harmonic), device=self.device)
-        # Real part
         mask_r = torch.bitwise_and(l_harmonic.le(lmax), m_complex.eq(m))
         mask_idx_r = torch.masked_select(indices, mask_r)
 
         mask_idx_i = torch.tensor([], device=self.device).long()
-        # Imaginary part
         if m != 0:
             mask_i = torch.bitwise_and(l_harmonic.le(lmax), m_complex.eq(-m))
             mask_idx_i = torch.masked_select(indices, mask_i)
 
         return mask_idx_r, mask_idx_i
 
-    # Return mask containing coefficients less than or equal to degree (lval) and order (m)
     def coefficient_idx(self, lmax: int, mmax: int):
         if (
             (self.lmax_cache is not None)
@@ -146,8 +112,6 @@ class CoefficientMappingModule(torch.nn.Module):
         self.mask_indices_cache = mask_indices
         return self.mask_indices_cache
 
-    # Return the re-scaling for rotating back to original frame
-    # this is required since we only use a subset of m components for SO(2) convolution
     def get_rotate_inv_rescale(self, lmax: int, mmax: int):
         if (
             (self.lmax_cache is not None)
@@ -184,16 +148,6 @@ class CoefficientMappingModule(torch.nn.Module):
 
 
 class SO3_Embedding:
-    """
-    Helper functions for performing operations on irreps embedding
-
-    Args:
-        length (int):           Batch size
-        lmax_list (list:int):   List of maximum degree of the spherical harmonics
-        num_channels (int):     Number of channels
-        device:                 Device of the output
-        dtype:                  type of the output tensors
-    """
 
     def __init__(
         self,
@@ -224,7 +178,6 @@ class SO3_Embedding:
         self.set_embedding(embedding)
         self.set_lmax_mmax(lmax_list, lmax_list.copy())
 
-    # Clone an embedding of irreps
     def clone(self) -> SO3_Embedding:
         clone = SO3_Embedding(
             0,
@@ -236,22 +189,18 @@ class SO3_Embedding:
         clone.set_embedding(self.embedding.clone())
         return clone
 
-    # Initialize an embedding of irreps
     def set_embedding(self, embedding) -> None:
         self.length = len(embedding)
         self.embedding = embedding
 
-    # Set the maximum order to be the maximum degree
     def set_lmax_mmax(self, lmax_list: list[int], mmax_list: list[int]) -> None:
         self.lmax_list = lmax_list
         self.mmax_list = mmax_list
 
-    # Expand the node embeddings to the number of edges
     def _expand_edge(self, edge_index: torch.Tensor) -> None:
         embedding = self.embedding[edge_index]
         self.set_embedding(embedding)
 
-    # Initialize an embedding of irreps of a neighborhood
     def expand_edge(self, edge_index: torch.Tensor):
         x_expand = SO3_Embedding(
             0,
@@ -263,7 +212,6 @@ class SO3_Embedding:
         x_expand.set_embedding(self.embedding[edge_index])
         return x_expand
 
-    # Compute the sum of the embeddings of the neighborhood
     def _reduce_edge(self, edge_index: torch.Tensor, num_nodes: int):
         new_embedding = torch.zeros(
             num_nodes,
@@ -275,15 +223,12 @@ class SO3_Embedding:
         new_embedding.index_add_(0, edge_index, self.embedding)
         self.set_embedding(new_embedding)
 
-    # Reshape the embedding lval -> m
     def _m_primary(self, mapping):
         self.embedding = torch.einsum("nac, ba -> nbc", self.embedding, mapping.to_m)
 
-    # Reshape the embedding m -> lval
     def _l_primary(self, mapping):
         self.embedding = torch.einsum("nac, ab -> nbc", self.embedding, mapping.to_m)
 
-    # Rotate the embedding
     def _rotate(self, SO3_rotation, lmax_list: list[int], mmax_list: list[int]):
         if self.num_resolutions == 1:
             embedding_rotate = SO3_rotation[0].rotate(
@@ -307,7 +252,6 @@ class SO3_Embedding:
         self.embedding = embedding_rotate
         self.set_lmax_mmax(lmax_list.copy(), mmax_list.copy())
 
-    # Rotate the embedding by the inverse of the rotation matrix
     def _rotate_inv(self, SO3_rotation, mappingReduced):
         if self.num_resolutions == 1:
             embedding_rotate = SO3_rotation[0].rotate_inv(
@@ -331,12 +275,10 @@ class SO3_Embedding:
                 offset = offset + num_coefficients
         self.embedding = embedding_rotate
 
-        # Assume mmax = lmax when rotating back
         for i in range(self.num_resolutions):
             self.mmax_list[i] = int(self.lmax_list[i])
         self.set_lmax_mmax(self.lmax_list, self.mmax_list)
 
-    # Compute point-wise spherical non-linearity
     def _grid_act(self, SO3_grid, act, mappingReduced):
         offset = 0
         for i in range(self.num_resolutions):
@@ -364,7 +306,6 @@ class SO3_Embedding:
                 self.embedding[:, offset : offset + num_coefficients] = x_res
             offset = offset + num_coefficients
 
-    # Compute a sample of the grid
     def to_grid(self, SO3_grid, lmax=-1):
         if lmax == -1:
             lmax = max(self.lmax_list)
@@ -396,7 +337,6 @@ class SO3_Embedding:
 
         return x_grid
 
-    # Compute irreps from grid representation
     def _from_grid(self, x_grid, SO3_grid, lmax: int = -1):
         if lmax == -1:
             lmax = max(self.lmax_list)
@@ -434,12 +374,6 @@ class SO3_Embedding:
 
 
 class SO3_Rotation(torch.nn.Module):
-    """
-    Helper functions for Wigner-D rotations
-
-    Args:
-        lmax_list (list:int):   List of maximum degree of the spherical harmonics
-    """
 
     def __init__(
         self,
@@ -456,13 +390,11 @@ class SO3_Rotation(torch.nn.Module):
         self.wigner = self.wigner.detach()
         self.wigner_inv = self.wigner_inv.detach()
 
-    # Rotate the embedding
     def rotate(self, embedding, out_lmax: int, out_mmax: int):
         out_mask = self.mapping.coefficient_idx(out_lmax, out_mmax)
         wigner = self.wigner[:, out_mask, :]
         return torch.bmm(wigner, embedding)
 
-    # Rotate the embedding by the inverse of the rotation matrix
     def rotate_inv(self, embedding, in_lmax: int, in_mmax: int):
         in_mask = self.mapping.coefficient_idx(in_lmax, in_mmax)
         wigner_inv = self.wigner_inv[:, :, in_mask]
@@ -470,7 +402,6 @@ class SO3_Rotation(torch.nn.Module):
         wigner_inv = wigner_inv * wigner_inv_rescale
         return torch.bmm(wigner_inv, embedding)
 
-    # Compute Wigner matrices from rotation matrix
     def RotationToWignerDMatrix(
         self, edge_rot_mat, start_lmax: int, end_lmax: int
     ) -> torch.Tensor:
@@ -495,13 +426,6 @@ class SO3_Rotation(torch.nn.Module):
 
 
 class SO3_Grid(torch.nn.Module):
-    """
-    Helper functions for grid representation of the irreps
-
-    Args:
-        lmax (int):   Maximum degree of the spherical harmonics
-        mmax (int):   Maximum order of the spherical harmonics
-    """
 
     def __init__(
         self,
@@ -529,11 +453,10 @@ class SO3_Grid(torch.nn.Module):
         to_grid = ToS2Grid(
             self.lmax,
             (self.lat_resolution, self.long_resolution),
-            normalization=normalization,  # normalization="integral",
+            normalization=normalization,
             device=device,
         )
         to_grid_mat = torch.einsum("mbi, am -> bai", to_grid.shb, to_grid.sha).detach()
-        # rescale based on mmax
         if lmax != mmax:
             for lval in range(lmax + 1):
                 if lval <= mmax:
@@ -551,13 +474,12 @@ class SO3_Grid(torch.nn.Module):
         from_grid = FromS2Grid(
             (self.lat_resolution, self.long_resolution),
             self.lmax,
-            normalization=normalization,  # normalization="integral",
+            normalization=normalization,
             device=device,
         )
         from_grid_mat = torch.einsum(
             "am, mbi -> bai", from_grid.sha, from_grid.shb
         ).detach()
-        # rescale based on mmax
         if lmax != mmax:
             for lval in range(lmax + 1):
                 if lval <= mmax:
@@ -573,24 +495,19 @@ class SO3_Grid(torch.nn.Module):
             :, :, self.mapping.coefficient_idx(self.lmax, self.mmax)
         ]
 
-        # save tensors and they will be moved to GPU
         self.register_buffer("to_grid_mat", to_grid_mat)
         self.register_buffer("from_grid_mat", from_grid_mat)
 
-    # Compute matrices to transform irreps to grid
     def get_to_grid_mat(self, device):
         return self.to_grid_mat
 
-    # Compute matrices to transform grid to irreps
     def get_from_grid_mat(self, device):
         return self.from_grid_mat
 
-    # Compute grid from irreps representation
     def to_grid(self, embedding, lmax: int, mmax: int):
         to_grid_mat = self.to_grid_mat[:, :, self.mapping.coefficient_idx(lmax, mmax)]
         return torch.einsum("bai, zic -> zbac", to_grid_mat, embedding)
 
-    # Compute irreps from grid representation
     def from_grid(self, grid, lmax: int, mmax: int):
         from_grid_mat = self.from_grid_mat[
             :, :, self.mapping.coefficient_idx(lmax, mmax)
@@ -648,10 +565,6 @@ class SO3_LinearV2(torch.nn.Module):
     def __init__(
         self, in_features: int, out_features: int, lmax: int, bias: bool = True
     ) -> None:
-        """
-        1. Use `torch.einsum` to prevent slicing and concatenation
-        2. Need to specify some behaviors in `no_weight_decay` and weight initialization.
-        """
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
@@ -674,10 +587,10 @@ class SO3_LinearV2(torch.nn.Module):
     def forward(self, input_embedding):
         weight = torch.index_select(
             self.weight, dim=0, index=self.expand_index
-        )  # [(L_max + 1) ** 2, C_out, C_in]
+        )
         out = torch.einsum(
             "bmi, moi -> bmo", input_embedding.embedding, weight
-        )  # [N, (L_max + 1) ** 2, C_out]
+        )
         bias = self.bias.view(1, 1, self.out_features)
         out[:, 0:1, :] = out.narrow(1, 0, 1) + bias
 

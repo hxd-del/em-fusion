@@ -1,11 +1,3 @@
-# 随机初始化的完整 EquiformerV2（backbone + energy head）。
-# 不加载 checkpoints/eq2_31M_ec4_allmd.pt，也不加载任何微调权重。
-# 结构与 31M 能量模型一致，但不预测力。
-# 任务：初始结构 → y_relaxed。训练数据 460k，四个验证集。
-#
-# 全量反传很吃显存。有效 batch = 8 × 2 × 4 = 64。
-#
-# CUDA_VISIBLE_DEVICES=5,6 python scripts/train_equiformer_scratch.py --config configs/equiformer_scratch_is2re.yaml
 
 seed: 42
 run_name: equiformer_scratch_is2re_460k

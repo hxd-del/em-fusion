@@ -1,21 +1,3 @@
-"""
-viz_subset.py
--------------
-把 data/subset/metal_lowidx/REPORT.txt 的全部内容做成 Nature 风格的可视化报告页。
-支持中英双语：--lang en（默认）输出英文版，--lang zh 输出中文版。
-
-排版规范
-========
-· Arial/Helvetica（中文回退微软雅黑），正文 9–11 px（对应期刊 7–8 pt）
-· 白底、无卡片、无圆角、无阴影；面板间以留白 + 0.8 px 细线分隔，左上角面板字母 a–j
-· 坐标轴：仅左/下脊线 0.8 px 黑；刻度朝外 3 px；无网格
-· 配色 NPG（Nature Publishing Group）色板，色盲友好
-· 表格为三线表：顶线 1.4 px、表头线 0.8 px、底线 1.4 px
-· 热力图：单色 Blues 渐变 + 白色细网格 + 独立色标
-
-    python scripts/viz_subset.py                # -> results/subset_metal_lowidx.html
-    python scripts/viz_subset.py --lang zh      # -> results/subset_metal_lowidx_zh.html
-"""
 
 from __future__ import annotations
 
@@ -48,12 +30,8 @@ GREY = "#6b6b6b"
 BAR = "#3C5488"
 BAR2 = "#8491B4"
 
-# 含 CJK 的字体栈：缺了中文回退会让 SVG 掉到宋体
 FONT = 'Arial,Helvetica,"Microsoft YaHei","PingFang SC",sans-serif'
 
-# --------------------------------------------------------------------------
-# 文案
-# --------------------------------------------------------------------------
 TEXTS = {
     "en": {
         "title": "Metal-alloy subset for adsorption-energy learning",
@@ -261,9 +239,6 @@ TEXTS = {
 }
 
 
-# --------------------------------------------------------------------------
-# 数据
-# --------------------------------------------------------------------------
 def parse_rows(s: str) -> dict:
     parts = s.split(" [SEP] ")
     out = {"ads": parts[0].strip()}
@@ -307,9 +282,6 @@ def funnel_from_report(sub: Path = SUB) -> tuple[list[tuple[str, int, int]], dic
     return steps, reb
 
 
-# --------------------------------------------------------------------------
-# SVG 基元
-# --------------------------------------------------------------------------
 def esc(s) -> str:
     return html.escape(str(s))
 
@@ -460,9 +432,6 @@ def colorbar_html(vmax: float, label: str) -> str:
             f'<div class="cblab">{esc(label)}</div>')
 
 
-# --------------------------------------------------------------------------
-# 组装
-# --------------------------------------------------------------------------
 def build(lang: str, sub: Path = SUB) -> Path:
     t = TEXTS[lang]
     data = {n: load(n, sub) for n in SPLITS if (sub / f"{n}.parquet").exists()}
@@ -565,7 +534,6 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
       f'{t["geom"]} <span class="m">data/460k/data.lmdb</span>（{t["n460"]}） · '
       f'{t["gen"]} <span class="m">scripts/filter_subset.py</span></p>')
 
-    # a 概览
     kpi = ['<div class="grid">']
     for lab, v, d in t["kpi"]:
         kpi.append(f'<div class="kpi"><div class="k">{lab}</div>'
@@ -577,7 +545,6 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
     body += (f'</div><p class="wl"><b>{t["wl_label"]}</b> {t["wl"]}</p>')
     A(panel(t["pa_title"], t["pa_cap"], body))
 
-    # b 漏斗
     step_map = t["steps"]
     items = [(step_map.get(s[0].strip(), s[0]), s[1]) for s in steps]
     drops = [(s[2], s[1] / steps[0][1] * 100) for s in steps]
@@ -591,7 +558,6 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
                                    p1=f"{(steps[0][1]-steps[1][1])/steps[0][1]*100:.1f}") + "</p>")
     A(panel(t["pb_title"], t["pb_cap"], body))
 
-    # c 重建
     if reb:
         pct_changed = f"{reb['changed']/max(1,reb['ok'])*100:.1f}"
         body = ('<table class="tn"><colgroup><col style="width:30%"><col style="width:22%"><col></colgroup>'
@@ -607,7 +573,6 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
             f"<li>{n}</li>" for n in t["pc_notes"]) + "</ul>"
         A(panel(t["pc_title"], t["pc_cap"], body))
 
-    # d 五 split
     body = ('<table class="fixed"><colgroup><col style="width:15.5%">'
             + '<col style="width:7.7%">' * 11 + '</colgroup>'
             + "<thead><tr>" + "".join(f"<th>{h}</th>" for h in t["th_splits"]) + "</tr></thead><tbody>")
@@ -621,12 +586,10 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
     body += "</tbody></table>" + f'<p class="cap" style="margin:8px 0 0">{t["pd_note"]}</p>'
     A(panel(t["pd_title"], t["pd_cap"], body))
 
-    # e 标签分布
     A(panel(t["pe_title"], t["pe_cap"].format(mean=f"{C['train']['mean']:.2f}"),
             hist_nature(tr["y_relaxed"].to_numpy(), t["ax_hist_x"], t["ax_hist_y"],
                         t["mean_lab"].format(mean=f"{C['train']['mean']:.2f}"))))
 
-    # f 晶面
     fac_pct = {n: [C[n]["fac_cnt"].get(f, 0) / C[n]["n"] * 100 for f in facets] for n in data}
     body = ('<div class="legend">' + "".join(
         f'<span><i style="background:{NPG[n]}"></i>{n}</span>' for n in data) + "</div>")
@@ -643,7 +606,6 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
              + t["pf_note"].format(n_fac_all=len(facets), n_fac=C["train"]["fac"]) + "</p>")
     A(panel(t["pf_title"], t["pf_cap"], body))
 
-    # g 元素
     body = colorbar_html(40, t["cb_lab"])
     body += (f'<table class="hm"><thead><tr><th class="row">{t["th_el"]}</th>'
              + "".join(f"<th>{n}</th>" for n in data) + "</tr></thead><tbody>")
@@ -657,7 +619,6 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
     body += "</tbody></table>" + f'<p class="cap" style="margin:8px 0 0">{t["pg_note"]}</p>'
     A(panel(t["pg_title"], t["pg_cap"], body))
 
-    # h 吸附物元数
     body = ('<div class="legend">'
             f'<span><i style="background:#C6DBEF"></i>{t["leg_el"][0]}</span>'
             f'<span><i style="background:#6BAED6"></i>{t["leg_el"][1]}</span>'
@@ -681,7 +642,6 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
     body += "</tbody></table>" + f'<p class="cap" style="margin:8px 0 0">{t["ph_note"]}</p>'
     A(panel(t["ph_title"], t["ph_cap"], body))
 
-    # i 化学式
     top = list(C["train"]["form_top"].items())
     body = hbar_nature([(k, v) for k, v in top], 160, [0, 40, 80, 120, 160],
                        t["ax_form"], t["kept"], color=BAR2, label_w=112, bh=12, gap=6)
@@ -689,7 +649,6 @@ tbody tr:last-child td{{border-bottom:1.4px solid #000}}
              + t["pi_note"].format(n_form=f"{C['train']['form']:,}", pct=f"{top[0][1]/nref*100:.2f}") + "</p>")
     A(panel(t["pi_title"], t["pi_cap"], body))
 
-    # j 注意事项
     body = '<ul class="notes">' + "".join(
         f"<li>{n.format(n_train=vals['n_train'], mean=vals['mean'])}</li>" for n in t["pj_notes"]) + "</ul>"
     A(panel(t["pj_title"], t["pj_cap"], body))

@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -42,11 +36,7 @@ class OCPCollater:
 
 @numba.njit
 def _balanced_partition(sizes: NDArray[np.int_], num_parts: int):
-    """
-    Greedily partition the given set by always inserting
-    the largest element into the smallest partition.
-    """
-    sort_idx = np.argsort(-sizes)  # Sort in descending order
+    sort_idx = np.argsort(-sizes)
     heap = [(sizes[idx], [idx]) for idx in sort_idx[:num_parts]]
     heapq.heapify(heap)
     for idx in sort_idx[num_parts:]:
@@ -54,32 +44,14 @@ def _balanced_partition(sizes: NDArray[np.int_], num_parts: int):
         new_size = smallest_part[0] + sizes[idx]
         new_idx = smallest_part[1] + [
             idx
-        ]  # TODO should this be append to save time/space
+        ]
         heapq.heappush(heap, (new_size, new_idx))
     return [part[1] for part in heap]
 
 
 class StatefulDistributedSampler(DistributedSampler):
-    """
-    More fine-grained state DataSampler that uses training iteration and epoch
-    both for shuffling data. PyTorch DistributedSampler only uses epoch
-    for the shuffling and starts sampling data from the start. In case of training
-    on very large data, we train for one epoch only and when we resume training,
-    we want to resume the data sampler from the training iteration.
-    """
 
     def __init__(self, dataset, batch_size, **kwargs):
-        """
-        Initializes the instance of StatefulDistributedSampler. Random seed is set
-        for the epoch set and data is shuffled. For starting the sampling, use
-        the start_iter (set to 0 or set by checkpointing resuming) to
-        sample data from the remaining images.
-
-        Args:
-            dataset (Dataset): Pytorch dataset that sampler will shuffle
-            batch_size (int): batch size we want the sampler to sample
-            seed (int): Seed for the torch generator.
-        """
         super().__init__(dataset=dataset, **kwargs)
 
         self.start_iter = 0
@@ -88,11 +60,6 @@ class StatefulDistributedSampler(DistributedSampler):
         logging.info(f"rank: {self.rank}: Sampler created...")
 
     def __iter__(self):
-        # TODO: For very large datasets, even virtual datasets this might slow down
-        # or not work correctly. The issue is that we enumerate the full list of all
-        # samples in a single epoch, and manipulate this list directly. A better way
-        # of doing this would be to keep this sequence strictly as an iterator
-        # that stores the current state (instead of the full sequence)
         distributed_sampler_sequence = super().__iter__()
         if self.start_iter > 0:
             for i, _ in enumerate(distributed_sampler_sequence):
@@ -128,30 +95,13 @@ class BalancedBatchSampler(BatchSampler):
         rank: int,
         device: (
             torch.device | None
-        ) = None,  # deprecated, unused variable for backwards compat
+        ) = None,
         seed: int,
         mode: bool | Literal["atoms"] = "atoms",
         shuffle: bool = True,
         on_error: Literal["warn_and_balance", "warn_and_no_balance", "raise"] = "raise",
         drop_last: bool = False,
     ):
-        """
-        Initializes a BalancedBatchSampler object.
-
-        Args:
-            dataset (Dataset): The dataset to sample from.
-            batch_size (int): The size of each batch.
-            num_replicas (int): The number of processes participating in distributed training.
-            rank (int): The rank of the current process in distributed training.
-            device (torch.device): The device to use for the batches.
-            mode (str or bool, optional): The mode to use for balancing the batches. Defaults to "atoms".
-            shuffle (bool, optional): Whether to shuffle the samples. Defaults to True.
-            on_error (Literal["warn_and_balance", "warn_and_no_balance", "raise"], optional): The action to take when an error occurs (i.e., when we have an invalid dataset). Defaults to "raise".
-                - "warn_and_balance": Raise a warning and balance the batch by manually loading the data samples and counting the number of nodes (this is slow).
-                - "warn_and_no_balance": Raise a warning and do not do any balancing.
-                - "raise": Raise an error.
-            drop_last (bool, optional): Whether to drop the last incomplete batch. Defaults to False.
-        """
         self.disabled = False
         self.on_error = on_error
 
@@ -236,7 +186,7 @@ class BalancedBatchSampler(BatchSampler):
 
         for batch_idx in super().__iter__():
             sizes = self._get_natoms(batch_idx)
-            if sizes is None:  # on_error == "warn_and_no_balance" is set
+            if sizes is None:
                 yield batch_idx
                 continue
 
@@ -257,6 +207,4 @@ class BalancedBatchSampler(BatchSampler):
                 sizes_all.numpy(),
                 num_parts=self.sampler.num_replicas,
             )
-            # Since DistributedSampler pads the last batch
-            # this should always have an entry for each replica.
             yield idx_all[local_idx_balanced[self.sampler.rank]]

@@ -1,9 +1,3 @@
-"""
-Copyright (c) Facebook, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -46,7 +40,6 @@ from fairchem.core.common.utils import (
     setup_logging,
 )
 
-# this effects the cli only since the actual job will be run in subprocesses or remoe
 logging.basicConfig(level=logging.INFO)
 
 
@@ -79,9 +72,9 @@ class SlurmConfig:
     mem_gb: int = 80
     timeout_hr: int = 168
     cpus_per_task: int = 8
-    partition: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
-    qos: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
-    account: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
+    partition: Optional[str] = None
+    qos: Optional[str] = None
+    account: Optional[str] = None
 
 
 @dataclass
@@ -95,21 +88,15 @@ class SchedulerConfig:
 
 @dataclass
 class SlurmEnv:
-    # reflects the job_id given by submitit (slurm id with array job id and array task id if they exist)
-    job_id: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
-    # reflects SLURM_JOB_ID only
-    raw_job_id: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
-    # SLURM_ARRAY_JOB_ID
-    array_job_id: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
-    # SLURM_ARRAY_TASK_ID
-    array_task_id: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
-    # reflects SLURM_RESTART_COUNT env variable
-    restart_count: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
+    job_id: Optional[str] = None
+    raw_job_id: Optional[str] = None
+    array_job_id: Optional[str] = None
+    array_task_id: Optional[str] = None
+    restart_count: Optional[str] = None
 
 
 @dataclass
 class Metadata:
-    # read-only metadata about the job, not user inputs
     commit: str
     log_dir: str
     checkpoint_dir: str
@@ -131,13 +118,12 @@ class JobConfig:
     device_type: DeviceType = DeviceType.CUDA
     debug: bool = False
     scheduler: SchedulerConfig = field(default_factory=lambda: SchedulerConfig)
-    logger: Optional[dict] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
+    logger: Optional[dict] = None
     seed: int = 0
     deterministic: bool = False
-    runner_state_path: Optional[str] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
-    # read-only metadata about the job, not user inputs
-    metadata: Optional[Metadata] = None  # noqa: UP007 omegaconf in python 3.9 does not backport annotations
-    graph_parallel_group_size: Optional[int] = None  # noqa: UP007
+    runner_state_path: Optional[str] = None
+    metadata: Optional[Metadata] = None
+    graph_parallel_group_size: Optional[int] = None
 
     def __post_init__(self) -> None:
         self.run_dir = os.path.abspath(self.run_dir)
@@ -167,7 +153,6 @@ def _set_seeds(seed: int) -> None:
 
 
 def _set_deterministic_mode() -> None:
-    # this is required for full cuda deterministic mode
     logging.info("Setting deterministic mode!")
     os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
     torch.backends.cudnn.deterministic = True
@@ -186,17 +171,12 @@ def _get_slurm_env() -> SlurmEnv:
             restart_count=os.environ.get("SLURM_RESTART_COUNT"),
         )
     except KeyError:
-        # slurm environment variables are undefined, running locally
         slurm_env = SlurmEnv()
 
     return slurm_env
 
 
 def remove_runner_state_from_submission(log_folder: str, job_id: str) -> None:
-    # (HACK) Decouple the job from the runner state by manually modifying it
-    # this ensures the saved runner state is not re-submitted in the event of a node failure
-    # ie: if the job was started at state t=T, a requeue during node failure would resubmit the job
-    # starting at state t=T again without calling the checkpoint callback, losing all progress in between.
     job_path = JobPaths(folder=log_folder, job_id=job_id)
     if os.path.isfile(job_path.submitted_pickle):
         submission_obj = DelayedSubmission.load(job_path.submitted_pickle)
@@ -214,7 +194,6 @@ class Submitit(Checkpointable):
     ) -> None:
         self.config = dict_config
         self.run_type = run_type
-        # modify the config metadata to add slurm info if they exist
         self.config.job.metadata.slurm_env = _get_slurm_env()
 
         setup_env_vars()
@@ -228,7 +207,6 @@ class Submitit(Checkpointable):
             distutils.is_master()
             and self.config.job.scheduler.mode == SchedulerType.SLURM
         ):
-            # this pickle file is shared across all processes so can only modify this on the main rank
             remove_runner_state_from_submission(
                 dict_config.job.metadata.log_dir,
                 self.config.job.metadata.slurm_env.job_id,
@@ -251,14 +229,12 @@ class Submitit(Checkpointable):
         if run_type == RunType.RUN:
             self.runner: Runner = hydra.utils.instantiate(self.config.runner)
             self.runner.job_config = self.config.job
-            # must call resume state AFTER the runner has been initialized
             self.runner.load_state(self.config.job.runner_state_path)
             self.runner.run()
         elif run_type == RunType.REDUCE:
             self.reducer: Reducer = hydra.utils.instantiate(self.config.reducer)
             self.reducer.job_config = self.config.job
             self.reducer.runner_config = self.config.runner
-            # must call resume state AFTER the runner has been initialized
             self.reducer.load_state(self.config.job.runner_state_path)
             self.reducer.reduce()
         else:
@@ -273,8 +249,6 @@ class Submitit(Checkpointable):
             and not self.config.job.debug
             and self.config.job.metadata.array_job_num == 0
         ):
-            # get a partial function from the config and instantiate wandb with it
-            # currently code assumes that we only use the WandBSingletonLogger
             logger_initializer = hydra.utils.instantiate(self.config.job.logger)
             simple_config = OmegaConf.to_container(
                 self.config, resolve=True, throw_on_missing=True
@@ -290,7 +264,6 @@ class Submitit(Checkpointable):
         logging.error("Submitit checkpointing callback is triggered")
         save_path = self.config.job.metadata.preemption_checkpoint_dir
         cfg_copy = self.config.copy()
-        # only assign if the save was successful
         cfg_copy.job.runner_state_path = None
 
         if (
@@ -325,21 +298,16 @@ def map_job_config_to_dist_config(job_cfg: JobConfig) -> dict:
 
 
 def get_canonical_config(config: DictConfig) -> DictConfig:
-    # manually initialize metadata, because OmegaConf currently doesn't call __post_init__ on dataclasses
     job = OmegaConf.to_object(config.job)
     job.__post_init__()
     config.job = job
-    # check that each key other than the allowed top level keys are used in config
-    # find all top level keys are not in the allowed set
     all_keys = set(config.keys()).difference(ALLOWED_TOP_LEVEL_KEYS)
     used_keys = set()
     for key in all_keys:
-        # make a copy of all keys except the key in question
         copy_cfg = OmegaConf.create({k: v for k, v in config.items() if k != key})
         try:
             OmegaConf.resolve(copy_cfg)
         except InterpolationKeyError:
-            # if this error is thrown, this means the key was actually required
             used_keys.add(key)
 
     unused_keys = all_keys.difference(used_keys)
@@ -348,7 +316,6 @@ def get_canonical_config(config: DictConfig) -> DictConfig:
             f"Found unused keys in the config: {unused_keys}, please remove them!, only keys other than {ALLOWED_TOP_LEVEL_KEYS} or ones that are used as variables are allowed."
         )
 
-    # resolve the config to fully replace the variables and delete all top level keys except for the ALLOWED_TOP_LEVEL_KEYS
     OmegaConf.resolve(config)
     return OmegaConf.create(
         {k: v for k, v in config.items() if k in ALLOWED_TOP_LEVEL_KEYS}
@@ -358,21 +325,16 @@ def get_canonical_config(config: DictConfig) -> DictConfig:
 def get_hydra_config_from_yaml(
     config_yml: str, overrides_args: list[str]
 ) -> DictConfig:
-    # Load the configuration from the file
     os.environ["HYDRA_FULL_ERROR"] = "1"
     config_directory = os.path.dirname(os.path.abspath(config_yml))
     config_name = os.path.basename(config_yml)
     hydra.initialize_config_dir(config_directory, version_base="1.1")
     cfg = hydra.compose(config_name=config_name, overrides=overrides_args)
-    # merge default structured config with initialized job object
     cfg = OmegaConf.merge({"job": OmegaConf.structured(JobConfig)}, cfg)
-    # canonicalize config (remove top level keys that just used replacing variables)
     return get_canonical_config(cfg)
 
 
 def _runner_wrapper(config: DictConfig, run_type: RunType = RunType.RUN):
-    # This is needed when using elastic_launch for local runs since it looks for
-    # the __name__ attribute of the function, Submitit.__call__ does not have one
     Submitit()(config, run_type)
 
 
@@ -394,7 +356,7 @@ def main(
 
     scheduler_cfg = cfg.job.scheduler
     logging.info(f"Running fairchemv2 cli with {cfg}")
-    if scheduler_cfg.mode == SchedulerType.SLURM:  # Run on cluster
+    if scheduler_cfg.mode == SchedulerType.SLURM:
         assert (
             os.getenv("SLURM_SUBMIT_HOST") is None
         ), "SLURM DID NOT SUBMIT JOB!! Please do not submit jobs from an active slurm job (srun or otherwise)"
@@ -435,12 +397,11 @@ def main(
             job_id = jobs[0].job_id.split("_")[0]
             executor.update_parameters(
                 name=f"{cfg.job.run_name}_reduce",
-                # set a single node, or do we want the same config as the Runner or a separate JobConfig
                 nodes=1,
                 slurm_dependency=f"afterok:{job_id}",
                 slurm_additional_parameters={
                     "kill-on-invalid-dep": "yes"
-                },  # kill the reducer if run fails
+                },
             )
             executor.submit(Submitit(), cfg, RunType.REDUCE)
     else:

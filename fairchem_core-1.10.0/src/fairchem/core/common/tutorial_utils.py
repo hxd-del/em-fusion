@@ -25,17 +25,14 @@ from fairchem.core.common.relaxation.ase_utils import OCPCalculator
 
 
 def fairchem_root():
-    """Return the root directory of the installed fairchem-core package."""
     return Path(om.__file__).parent.parent
 
 
 def fairchem_main():
-    """Return the path to fairchem main.py"""
     return fairchem_root() / "../../main.py"
 
 
 def describe_fairchem():
-    """Print some system information that could be useful in debugging."""
     print(sys.executable, sys.version)
     print(f"fairchem is installed at {fairchem_root()}")
 
@@ -81,16 +78,6 @@ def describe_fairchem():
 def train_test_val_split(
     ase_db, ttv=(0.8, 0.1, 0.1), files=("train.db", "test.db", "val.db"), seed=42
 ):
-    """Split an ase db into train, test and validation dbs.
-
-    ase_db: path to an ase db containing all the data.
-    ttv: a tuple containing the fraction of train, test and val data. This will be normalized.
-    files: a tuple of filenames to write the splits into. An exception is raised if these exist.
-           You should delete them first.
-    seed: an integer for the random number generator seed
-
-    Returns the absolute path to files.
-    """
 
     for db in files:
         if os.path.exists(db):
@@ -115,38 +102,21 @@ def train_test_val_split(
 
     for _id in ids[0:train_end]:
         row = src.get(id=int(_id))
-        # set add_additional_information to ensure row.data is added to atoms.info
         train.write(row.toatoms(add_additional_information=True))
 
     for _id in ids[train_end:test_end]:
         row = src.get(id=int(_id))
-        # set add_additional_information to ensure row.data is added to atoms.info
         test.write(row.toatoms(add_additional_information=True))
 
     for _id in ids[test_end:]:
         row = src.get(id=int(_id))
-        # set add_additional_information to ensure row.data is added to atoms.info
         val.write(row.toatoms(add_additional_information=True))
 
     return [Path(f).absolute() for f in files]
 
 
 def generate_yml_config(checkpoint_path, yml="run.yml", delete=(), update=()):
-    """Generate a yml config file from an existing checkpoint file.
 
-    checkpoint_path: string to path of an existing checkpoint
-    yml: name of file to write to.
-    pop: list of keys to remove from the config
-    update: dictionary of key:values to update
-
-    Use a dot notation in update.
-
-    Returns an absolute path to the generated yml file.
-    """
-
-    # You can't just read in the checkpoint with torch. The calculator does some things to it.
-    # Rather than recreate that here I just reuse the calculator machinery. I don't want to
-    # see the output though, so I capture it.
 
     with contextlib.redirect_stdout(StringIO()) as _:
         config = OCPCalculator(checkpoint_path=checkpoint_path).config

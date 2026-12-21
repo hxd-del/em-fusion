@@ -1,9 +1,3 @@
-"""
-Copyright (c) Facebook, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -61,21 +55,19 @@ def runner_wrapper(config: dict):
 def main(
     args: argparse.Namespace | None = None, override_args: list[str] | None = None
 ):
-    """Run the main fairchem program."""
     setup_logging()
 
     if args is None:
         parser: argparse.ArgumentParser = flags.get_parser()
         args, override_args = parser.parse_known_args()
 
-    # TODO: rename num_gpus -> num_ranks everywhere
     assert (
         args.num_gpus > 0
     ), "num_gpus is used to determine number ranks, so it must be at least 1"
     config = build_config(args, override_args)
 
-    if args.submit:  # Run on cluster
-        slurm_add_params = config.get("slurm", None)  # additional slurm arguments
+    if args.submit:
+        slurm_add_params = config.get("slurm", None)
         configs = create_grid(config, args.sweep_yml) if args.sweep_yml else [config]
 
         logging.info(f"Submitting {len(configs)} jobs")
@@ -101,12 +93,9 @@ def main(
         log_file = save_experiment_log(args, jobs, configs)
         logging.info(f"Experiment log saved to: {log_file}")
 
-    else:  # Run locally on a single node, n-processes
+    else:
         if args.num_gpus > 1:
             logging.info(f"Running in local mode with {args.num_gpus} ranks")
-            # HACK to disable multiprocess dataloading in local mode
-            # there is an open issue where LMDB's environment cannot be pickled and used
-            # during torch multiprocessing https://github.com/pytorch/examples/issues/526
             if "optim" in config and "num_workers" in config["optim"]:
                 config["optim"]["num_workers"] = 0
                 logging.info(

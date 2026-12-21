@@ -1,19 +1,3 @@
-"""
-finetune.py
------------
-EM-Fusion 微调专用入口。
-
-只做一件事：从完整 checkpoint（model.finetune_checkpoint）载入全部权重，
-冻结几何主干（freeze_geo_trunk），在目标子集上微调 fusion / delta_head / MatBERT 顶 4 层。
-
-与 scripts/train.py 的区别：
-  - 不处理 backbone_init / align_checkpoint / geo_ft 等其它路径，只走「整包载入 + 冻结几何 + 微调」。
-  - 载入前核对 checkpoint 的 model.* 键与模型结构，打印 missing / unexpected 但不中止。
-  - 不依赖 train.py（自包含），只复用 em_fusion 包。
-
-使用：
-    python scripts/finetune.py --config configs/finetune_metal_lowidx_v2.yaml
-"""
 
 from __future__ import annotations
 
@@ -21,14 +5,13 @@ import argparse
 import warnings
 from pathlib import Path
 
-# transformers 旧 PyTorch pytree API；与训练无关，屏蔽刷屏
 warnings.filterwarnings(
     "ignore", message=r".*_register_pytree_node.*deprecated.*", category=FutureWarning
 )
 
 import yaml
 import torch
-import torch._dynamo  # noqa: F401
+import torch._dynamo
 import pytorch_lightning as pl
 from pytorch_lightning.callbacks import (
     ModelCheckpoint,
@@ -50,7 +33,6 @@ from em_fusion.dataset.em_dataset import EMFusionDataset, collate_fn, lmdb_worke
 
 
 class MinEpochEarlyStopping(EarlyStopping):
-    """patience 计数在 min_epochs 之前不生效，避免早期抖动过早掐死模型。"""
 
     def __init__(self, min_epochs: int = 0, **kwargs):
         super().__init__(**kwargs)
@@ -70,13 +52,12 @@ def load_config(config_path: str) -> dict:
 
 def _setup_acceleration(config: dict) -> None:
     if config["training"].get("precision", "32") in ("bf16-mixed", "16-mixed"):
-        torch.set_float32_matmul_precision("high")   # TF32 加速
+        torch.set_float32_matmul_precision("high")
     torch.backends.cudnn.benchmark = True
     torch.backends.cudnn.allow_tf32 = True
 
 
 def build_model(model_cfg: dict) -> EMFusionModel:
-    """按 model 段构造 EMFusionModel（架构需与 finetune_checkpoint 产出时完全一致）。"""
     return EMFusionModel(
         fused_dim=model_cfg.get("fused_dim", 256),
         matbert_name=model_cfg.get("matbert_name", "matBert/matbert-base-uncased"),
@@ -105,7 +86,6 @@ def build_model(model_cfg: dict) -> EMFusionModel:
 
 
 def load_full_checkpoint(model: EMFusionModel, ckpt_path: str) -> None:
-    """载入完整 checkpoint 的 model.* 权重；打印 missing / unexpected 但不中止。"""
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     sd = ckpt["state_dict"] if isinstance(ckpt, dict) and "state_dict" in ckpt else ckpt
     prefix = "model."
@@ -121,7 +101,6 @@ def load_full_checkpoint(model: EMFusionModel, ckpt_path: str) -> None:
 
 
 def freeze_geometry(model: EMFusionModel) -> None:
-    """冻结几何主干：backbone / 读出 / PredHead / 仿射 a,b；前向里 F_geo、E_base detach。"""
     for module in (model.geo_branch, model.pred_head):
         for param in module.parameters():
             param.requires_grad = False
@@ -132,20 +111,15 @@ def freeze_geometry(model: EMFusionModel) -> None:
 
 
 def unfreeze_all_params(model: EMFusionModel) -> None:
-    """全参数解冻：几何 backbone / energy_block / 读出 / MatBERT 全量 / 融合 / 头 / 仿射 全部反传。"""
     for param in model.parameters():
         param.requires_grad = True
-    model.freeze_geo_trunk = False   # 前向不再 detach F_geo / E_base
+    model.freeze_geo_trunk = False
 
-    # 关掉 trainer 的 Phase 1→2 冻结调度：把 load_pretrained 置 False，让 EMFusionLightningModule
-    # 的 _scratch=True，从而跳过 set_training_phase。几何结构已在构造时按 eq2_31M 正确建立
-    # （归一化常量正确），这里只影响 trainer 的调度分支，不影响已载入的权重。
     model.load_pretrained = False
     print("[finetune] 全参数解冻：几何 + energy_block + MatBERT 全量参与反传")
 
 
 def _dataloader_kwargs(num_workers: int, *, persistent: bool) -> dict:
-    """Linux + LMDB + CUDA：worker 必须 forkserver/spawn，不能继承父进程的 lmdb.Environment。"""
     kwargs: dict = {
         "num_workers": num_workers,
         "collate_fn": collate_fn,
@@ -276,7 +250,7 @@ def main(config_path: str) -> None:
         strategy="ddp_find_unused_parameters_true"
             if config["training"].get("num_gpus", 1) > 1 else "auto",
         callbacks=[checkpoint_cb, lr_monitor, early_stop],
-        logger=True,   # 微调默认走 TensorBoard（config 里 use_wandb=false）
+        logger=True,
         gradient_clip_val=config["training"].get("grad_clip", 1.0),
         accumulate_grad_batches=config["training"].get("grad_accum", 1),
         log_every_n_steps=10,

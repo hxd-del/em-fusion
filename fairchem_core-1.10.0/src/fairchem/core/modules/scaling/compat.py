@@ -14,12 +14,6 @@ ScaleDict = Union[dict[str, float], dict[str, torch.Tensor]]
 
 
 def _load_scale_dict(scale_file: str | ScaleDict | None):
-    """
-    Loads scale factors from either:
-    - a JSON file mapping scale factor names to scale values
-    - a python dictionary pickled object (loaded using `torch.load`) mapping scale factor names to scale values
-    - a dictionary mapping scale factor names to scale values
-    """
     if not scale_file:
         return None
 
@@ -40,7 +34,6 @@ def _load_scale_dict(scale_file: str | ScaleDict | None):
             scale_dict = json.load(f)
 
         if isinstance(scale_dict, dict):
-            # old json scale factors have a comment field that has the model name
             scale_dict.pop("comment", None)
     else:
         raise ValueError(f"Unsupported scale file extension: {path.suffix}")

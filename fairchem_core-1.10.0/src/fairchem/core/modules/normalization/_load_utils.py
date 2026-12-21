@@ -1,9 +1,3 @@
-"""
-Copyright (c) Meta, Inc. and its affiliates.
-
-This source code is licensed under the MIT license found in the
-LICENSE file in the root directory of this source tree.
-"""
 
 from __future__ import annotations
 
@@ -22,20 +16,10 @@ if TYPE_CHECKING:
 
 
 def _load_check_duplicates(config: dict, name: str) -> dict[str, torch.nn.Module]:
-    """Attempt to load a single file with normalizers/element references and check config for duplicate targets.
-
-    Args:
-        config: configuration dictionary
-        name: Name of module to use for logging
-
-    Returns:
-        dictionary of normalizer or element reference modules
-    """
     modules = {}
     if "file" in config:
         modules = torch.load(config["file"])
         logging.info(f"Loaded {name} for the following targets: {list(modules.keys())}")
-    # make sure that element-refs are not specified both as fit and file
     fit_targets = config["fit"]["targets"] if "fit" in config else []
     duplicates = list(
         filter(
@@ -67,27 +51,10 @@ def _load_from_config(
     checkpoint_dir: str | Path | None = None,
     **fit_kwargs,
 ) -> dict[str, torch.nn.Module]:
-    """Load or fit normalizers or element references from config
-
-    If a fit is done, a fitted key with value true is added to the config to avoid re-fitting
-    once a checkpoint has been saved.
-
-    Args:
-        config: configuration dictionary
-        name: Name of module to use for logging
-        fit_fun: Function to fit modules
-        create_fun: Function to create a module from file
-        checkpoint_dir: directory to save modules. If not given, modules won't be saved.
-
-    Returns:
-        dictionary of normalizer or element reference modules
-
-    """
     modules = _load_check_duplicates(config, name)
     for target in config:
         if target == "fit":
             if not config["fit"].get("fitted", False):
-                # remove values for output targets that have already been read from files
                 targets = [
                     target
                     for target in config["fit"]["targets"]
@@ -98,11 +65,8 @@ def _load_from_config(
                 )
                 modules.update(fit_fun(targets=targets, dataset=dataset, **fit_kwargs))
                 config["fit"]["fitted"] = True
-        # if a single file for all outputs is not provided,
-        # then check if a single file is provided for a specific output
         elif target != "file":
             modules[target] = create_fun(**config[target])
-        # save the linear references for possible subsequent use
         if checkpoint_dir is not None:
             path = save_checkpoint(
                 modules,

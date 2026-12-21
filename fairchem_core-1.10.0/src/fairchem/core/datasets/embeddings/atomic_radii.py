@@ -1,8 +1,3 @@
-"""
-Atomic radii in picometers
-
-NaN stored for unavailable parameters.
-"""
 
 from __future__ import annotations
 
