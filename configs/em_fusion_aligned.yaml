@@ -1,0 +1,82 @@
+# 把对齐好的共享投影接进能量训练。
+# 图级查询来自冻结的预训练 Equiformer + MatBERT + projectors.pt。
+# 能量主干也加载同一套预训练权重，Equiformer 冻结；融合层和文本残差照常训练。
+# 不要用 configs/em_fusion.yaml：那里 load_pretrained=false，图级空间对不上。
+#
+# 对齐时保留了吸附质名，这里同样不换成 [UNK]。
+# 显存里有两份编码器（能量一份、对齐一份）。
+# 3 号卡约剩 66GB，每卡 16 容易顶满；每卡 8 可以放下。
+# 有效 batch = 8 × 2 × 4 = 64。
+#
+# CUDA_VISIBLE_DEVICES=4,5 python scripts/train.py --config configs/em_fusion_aligned.yaml
+
+seed: 42
+run_name: "em_fusion_aligned"
+output_dir: "./checkpoints/em_fusion_aligned"
+use_wandb: false
+wandb_project: "em-fusion-oc20"
+
+data:
+  train_lmdb:          "data/100k/train/data.lmdb"
+  train_text_parquet:  "data/train_100k_init.parquet"
+  max_text_len:        64
+  num_workers:         4
+  mask_adsorbate:      false
+  val_sets:
+    - name: "val_id"
+      lmdb: "data/val_id/data.lmdb"
+      text_parquet: "data/val_id_init.parquet"
+    - name: "val_ood_ads"
+      lmdb: "data/val_ood_ads/data.lmdb"
+      text_parquet: "data/val_ood_ads_init.parquet"
+    - name: "val_ood_cat"
+      lmdb: "data/val_ood_cat/data.lmdb"
+      text_parquet: "data/val_ood_cat_init.parquet"
+    - name: "val_ood_both"
+      lmdb: "data/val_ood_both/data.lmdb"
+      text_parquet: "data/val_ood_both_init.parquet"
+
+model:
+  use_text_branch:  true
+  text_only:        false
+  load_pretrained:  true
+  align_checkpoint: "checkpoints/align_geo_text/projectors.pt"
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
+  freeze_equiformer: true
+  freeze_energy_block: true
+  num_unfrozen_blocks: 2
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
+  align_dim:        128
+  use_residual_fusion: true
+  text_dropout:     0.3
+  ebase_calib:      "checkpoints/ebase_calibration.json"
+  use_ebase:        true
+
+training:
+  max_epochs:    30
+  batch_size:    16
+  num_gpus:      2
+  precision:     "bf16-mixed"
+  lr_equiformer: 1.0e-5
+  lr_matbert:    5.0e-6
+  lr_fusion:     1.0e-4
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2
+  grad_clip:     1.0
+  grad_accum:    4
+  min_epochs:    10
+  early_stop_patience: 8
+  geo_aux_lambda: 1.0
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false

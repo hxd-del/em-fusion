@@ -1,0 +1,60 @@
+# 随机初始化 GemNet-T。不加载任何权重，也不读 scale_file。
+# 构造函数没有宽度默认值，下面的整数是 OC20 GemNet-dT base。
+# 力预测关掉。有效 batch = 8 × 4 × 8 = 256。
+#
+# CUDA_VISIBLE_DEVICES=0,1,2,3 python others/gemnet_t/train.py
+
+seed: 42
+run_name: gemnet_t_is2re_460k
+output_dir: ./checkpoints/others/gemnet_t
+
+data:
+  train_lmdb: data/460k/data.lmdb
+  num_workers: 4
+  val_sets:
+    - name: val_id
+      lmdb: data/val_id/data.lmdb
+    - name: val_ood_ads
+      lmdb: data/val_ood_ads/data.lmdb
+    - name: val_ood_cat
+      lmdb: data/val_ood_cat/data.lmdb
+    - name: val_ood_both
+      lmdb: data/val_ood_both/data.lmdb
+
+model:
+  name: gemnet_t
+  num_spherical: 7
+  num_radial: 128
+  num_blocks: 3
+  emb_size_atom: 512
+  emb_size_edge: 512
+  emb_size_trip: 64
+  emb_size_rbf: 16
+  emb_size_cbf: 16
+  emb_size_bil_trip: 64
+  num_before_skip: 1
+  num_after_skip: 2
+  num_concat: 1
+  num_atom: 3
+  regress_forces: false
+  direct_forces: false
+  cutoff: 6.0
+  max_neighbors: 50
+  extensive: true
+  otf_graph: true
+  use_pbc: true
+  output_init: HeOrthogonal
+  activation: swish
+
+training:
+  max_epochs: 30
+  batch_size: 8
+  num_gpus: 4
+  precision: bf16-mixed
+  lr: 1.0e-4
+  lr_min: 1.0e-6
+  weight_decay: 1.0e-2
+  grad_clip: 1.0
+  grad_accum: 8
+  min_epochs: 15
+  early_stop_patience: 10

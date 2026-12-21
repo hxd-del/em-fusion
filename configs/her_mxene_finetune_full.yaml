@@ -1,0 +1,75 @@
+# MXene 全参数微调对照配置：预训练初始化（metal_lowidx_v2）+ 全量训练。
+# 与 her_mxene_scratch.yaml 的唯一实质差别是「初始化」：
+#   两者都全量训练、同轮数(60)/lr(1e-4)/batch(4)/geo_aux_lambda(1.0)/use_ebase(false)，
+#   差别只在 预训练初始化 vs 随机初始化 —— 干净地隔离「预训练是否有增益」。
+#
+# 三组对照（同一 5 折）：
+#   - freeze-finetune  (her_mxene_finetune.yaml)      : 冻结几何，只训头/融合/文本
+#   - full-finetune    (本配置)                        : 预训练初始化 + 全量训练
+#   - from-scratch     (her_mxene_scratch.yaml)        : 随机初始化 + 全量训练
+#
+# 运行：CUDA_VISIBLE_DEVICES=0,1 python scripts/run_mxene_cv.py --config configs/her_mxene_finetune_full.yaml
+# 聚合：python scripts/eval_mxene_cv.py --config configs/her_mxene_finetune_full.yaml
+
+seed: 42
+run_name: "her_mxene_finetune_full"
+output_dir: "./checkpoints/her_mxene_finetune_full"
+use_wandb: false
+wandb_project: "em-fusion-mxene"
+
+data:
+  train_lmdb:          "data/her_mxene/HER_MXene.lmdb"
+  train_text_parquet:  "data/her_mxene/folds/fold1/train.parquet"
+  max_text_len:        64
+  num_workers:         4
+  mask_adsorbate:      true
+  val_sets:
+    - name: "fold1"
+      lmdb: "data/her_mxene/HER_MXene.lmdb"
+      text_parquet: "data/her_mxene/folds/fold1/val.parquet"
+
+model:
+  use_text_branch:  true
+  text_only:        false
+  load_pretrained:  true          # 先按 eq2_31M + MatBERT 预训练构造，随后被 finetune_checkpoint 覆盖
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
+  freeze_equiformer: false        # 全量训练 backbone（与 scratch 一致）
+  freeze_energy_block: true       # use_ebase=false 时 E_base 不用，保持冻结
+  use_invariant_head: true
+  use_residual_fusion: true
+  text_dropout:     0.3
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
+  align_dim:        128
+  use_ebase:        false
+  ebase_calib:      "checkpoints/her_mxene_calibration.json"
+  finetune_checkpoint: "checkpoints/finetune_metal_lowidx_v2/best.ckpt"   # 预训练起点
+  # 不设 freeze_geo_features：全量训练，与 scratch 只有初始化差别
+
+training:
+  max_epochs:    60
+  batch_size:    4               # 全量反传（backbone + MatBERT），有效 batch = 4×2 = 8
+  num_gpus:      2
+  precision:     "bf16-mixed"
+  lr_equiformer: 1.0e-4
+  lr_matbert:    1.0e-4
+  lr_fusion:     1.0e-4
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2
+  grad_clip:     1.0
+  grad_accum:    1
+  min_epochs:    10
+  early_stop_patience: 20
+  geo_aux_lambda: 1.0
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false

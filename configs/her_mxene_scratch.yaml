@@ -1,0 +1,76 @@
+# MXene 从头训练对照配置（无任何预训练）：与 her_mxene_finetune.yaml 的唯一实质差别是
+#   load_pretrained: false —— 不加载 eq2_31M 与 MatBERT 预训练权重，两个分支都随机初始化。
+# 用于证明「OC20/金属合金预训练 → MXene 迁移」的增益。
+#
+# 与 finetune 保持一致：同一份 MXene 5 折划分、use_ebase: false（纯回归）、
+#   her_mxene_calibration.json 标定、同一融合架构。
+# 随机初始化所需的差异点：
+#   - freeze_equiformer: false（全量训练 backbone）
+#   - 不设 finetune_checkpoint / freeze_geo_features
+#   - lr 全部 1e-4（随机初始化需要更大学习率），更多 epoch
+#   - geo_aux_lambda: 1.0（几何可训，辅助损失恢复）
+#
+# 运行：CUDA_VISIBLE_DEVICES=0,1 python scripts/run_mxene_cv.py --config configs/her_mxene_scratch.yaml
+# 聚合：python scripts/eval_mxene_cv.py --config configs/her_mxene_scratch.yaml
+
+seed: 42
+run_name: "her_mxene_scratch"
+output_dir: "./checkpoints/her_mxene_scratch"
+use_wandb: false
+wandb_project: "em-fusion-mxene"
+
+data:
+  train_lmdb:          "data/her_mxene/HER_MXene.lmdb"
+  train_text_parquet:  "data/her_mxene/folds/fold1/train.parquet"
+  max_text_len:        64
+  num_workers:         4
+  mask_adsorbate:      true
+  val_sets:
+    - name: "fold1"
+      lmdb: "data/her_mxene/HER_MXene.lmdb"
+      text_parquet: "data/her_mxene/folds/fold1/val.parquet"
+
+model:
+  use_text_branch:  true
+  text_only:        false
+  load_pretrained:  false         # 从头训练：不加载 eq2_31M 与 MatBERT 预训练权重
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"   # load_pretrained=false 时不读此文件
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
+  freeze_equiformer: false        # 从头训练：全量更新 backbone
+  freeze_energy_block: true       # 无 energy_block（load_pretrained=false），此开关无实际作用
+  use_invariant_head: true
+  use_residual_fusion: true
+  text_dropout:     0.3
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
+  align_dim:        128
+  use_ebase:        false         # 与 finetune 一致：纯回归
+  ebase_calib:      "checkpoints/her_mxene_calibration.json"
+  # 不设 finetune_checkpoint / freeze_geo_features
+
+training:
+  max_epochs:    60              # 从头训练需要更多轮（每 epoch 约 20 步）
+  batch_size:    4               # 全量反传（backbone + MatBERT），每卡小 batch；有效 batch = 4×2 = 8
+  num_gpus:      2
+  precision:     "bf16-mixed"
+  lr_equiformer: 1.0e-4
+  lr_matbert:    1.0e-4
+  lr_fusion:     1.0e-4
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2
+  grad_clip:     1.0
+  grad_accum:    1
+  min_epochs:    10
+  early_stop_patience: 20
+  geo_aux_lambda: 1.0            # 几何可训，恢复辅助损失
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false

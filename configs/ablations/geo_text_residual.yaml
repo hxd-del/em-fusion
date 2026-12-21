@@ -1,0 +1,83 @@
+# 把 v3 文本残差接到全量解冻几何的 best checkpoint 上。
+#   Ê = Ê_geo + keep·σ·Δ_text
+# Ê_geo 来自 checkpoints/geo_ft_full_pred/best.ckpt（四套平均 0.528），训练中冻结。
+# 只训练融合层、delta_head，以及 Phase 2 起 MatBERT 顶 4 层。
+# 第 0 步 Δ_text = 0，验证应接近 0.528。成功标准是四套平均低于 0.528，且 ood_ads 不差于 0.549。
+#
+# 几何只做前向。两张空卡、每卡 batch 16。有效 batch = 16 × 2 × 1 = 32。
+# OOM 时把 batch_size 降到 8，grad_accum 改成 2。
+#
+# CUDA_VISIBLE_DEVICES=3,4 python scripts/train.py --config configs/ablations/geo_text_residual.yaml
+
+seed: 42
+run_name: "geo_text_residual_460k"
+output_dir: "./checkpoints/geo_text_residual_460k"
+use_wandb: false
+wandb_project: "em-fusion-oc20"
+
+data:
+  train_lmdb:          "data/460k/data.lmdb"
+  train_text_parquet:  "data/train_460k.parquet"
+  max_text_len:        64
+  num_workers:         4
+  mask_adsorbate:      true
+  val_sets:
+    - name: "val_id"
+      lmdb: "data/val_id/data.lmdb"
+      text_parquet: "data/val_id_init.parquet"
+    - name: "val_ood_ads"
+      lmdb: "data/val_ood_ads/data.lmdb"
+      text_parquet: "data/val_ood_ads_init.parquet"
+    - name: "val_ood_cat"
+      lmdb: "data/val_ood_cat/data.lmdb"
+      text_parquet: "data/val_ood_cat_init.parquet"
+    - name: "val_ood_both"
+      lmdb: "data/val_ood_both/data.lmdb"
+      text_parquet: "data/val_ood_both_init.parquet"
+
+model:
+  use_text_branch:  true
+  text_only:        false
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
+  freeze_equiformer: true
+  num_unfrozen_blocks: 2
+  backbone_init: "checkpoints/geo_ft_full_pred/best.ckpt"
+  freeze_geo_trunk: true
+  freeze_energy_block: true
+  use_invariant_head: true
+  use_residual_fusion: true
+  text_dropout:     0.3
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
+  align_dim:        128
+  ebase_calib:      "checkpoints/ebase_calibration.json"
+  use_ebase:        true
+
+training:
+  max_epochs:    30
+  batch_size:    16
+  num_gpus:      2
+  precision:     "bf16-mixed"
+  lr_equiformer: 1.0e-5
+  lr_matbert:    5.0e-6
+  lr_fusion:     1.0e-4
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2
+  wd_equiformer: 0.0
+  grad_clip:     1.0
+  grad_accum:    1
+  min_epochs:    10
+  early_stop_patience: 8
+  geo_aux_lambda: 1.0
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false

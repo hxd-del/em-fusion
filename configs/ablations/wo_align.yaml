@@ -1,0 +1,97 @@
+# 消融：w/o align
+# 相对基准 configs/em_fusion.yaml 只改：
+#   training.align_beta: 0.0
+# 问题：Phase 2–3 的 NT-Xent 是否真有用（MatBERT 相位解冻仍按原表走）。
+#
+# python scripts/train.py --config configs/ablations/wo_align.yaml
+
+seed: 42
+run_name: "ablate_wo_align"
+output_dir: "./checkpoints/ablations/wo_align"
+use_wandb: false
+wandb_project: "em-fusion-oc20"
+
+data:
+  train_lmdb:          "data/100k/train/data.lmdb"
+  # 无泄漏文本（scripts/rebuild_text.py --source init 产出）。
+  #   反向验证发现原始 data/train_100k.parquet 的位点段由 pos_relaxed 生成
+  #   （结合元素一致率 98.2%），对 IS2RE 构成标签泄漏；*_init.parquet 仅用
+  #   初始结构重建，并带 text_complete 列。原文件可作泄漏对照实验。
+  train_text_parquet:  "data/train_100k_init.parquet"
+  # 文本实测词数均值 14.2 / p95 24 / max 46，64 已足够且省算力
+  max_text_len:        64
+  num_workers:         4               # 2 GPU 时 8 worker×5 loader 容易把 RSS 打满后被 OOM killer 杀掉
+  # text_cache_dir:    "data/text_cache/train"   # 可选：仅缓存句级特征，会退回单向量融合
+
+  # IS2RE 四个验证集（每个都评估并单独输出结果）
+  val_sets:
+    - name: "val_id"
+      lmdb: "data/val_id/data.lmdb"
+      text_parquet: "data/val_id_init.parquet"
+    - name: "val_ood_ads"
+      lmdb: "data/val_ood_ads/data.lmdb"
+      text_parquet: "data/val_ood_ads_init.parquet"
+    - name: "val_ood_cat"
+      lmdb: "data/val_ood_cat/data.lmdb"
+      text_parquet: "data/val_ood_cat_init.parquet"
+    - name: "val_ood_both"
+      lmdb: "data/val_ood_both/data.lmdb"
+      text_parquet: "data/val_ood_both_init.parquet"
+
+model:
+  use_text_branch:  true
+  text_only:        false
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+
+  # 几何读出：
+  #   multi = tag 感知三路池化（吸附质/表面/体相）+ 注意力池化，共 4 个 token。
+  #   全原子均值会把吸附位点稀释到约 6%（实测 18/299 原子），故默认 multi。
+  #   geo_max_degree>0 追加各 l 阶通道范数（旋转不变），补回仅取 l=0 丢失的角度信息。
+  geo_pool_mode:    "multi"     # multi | mean（mean 为原始实现，用于消融）
+  geo_max_degree:   2           # 0 表示只用 l=0 标量
+  # true | false | "partial"（只解冻末端 block，读出层调优后再开）
+  freeze_equiformer: true
+  num_unfrozen_blocks: 2
+
+  # 融合方式：
+  #   xattn  = token 级双向跨注意力 + FiLM + 逐通道门控
+  #   concat = Concat-MLP 对照（数学上已覆盖任意线性混合 + MLP）
+  fusion_type:      "xattn"     # xattn | concat
+  use_token_fusion: true        # false 则退回单向量（注意力会退化为线性映射）
+  use_gate:         true        # false 即 w/o gate 消融（等权平均）
+  use_film:         true        # false 即 w/o FiLM 消融
+  # 对比对齐用独立投影头的维度。直接在融合输入上做 NT-Xent 会推动两模态
+  # 冗余（I(g;t) 最大化），与融合所需的互补性相矛盾，故改用独立头。
+  align_dim:        128
+
+  # E_base 标定（由 scripts/diagnose_ebase.py 产出）
+  #   eq2_31M_ec4_allmd 是 S2EF 权重，作用在 IS2RE 初始结构上预测的是
+  #   E(initial) ≈ y_init（实测 MAE 0.29 eV），而非目标 y_relaxed。
+  #   实测最优仿射 y_relaxed ≈ 0.147·E_base - 2.176，故必须标定而非直接相加。
+  ebase_calib:      "checkpoints/ebase_calibration.json"
+  use_ebase:        true        # false 即 w/o E_base 消融（直接回归）
+  use_residual_fusion: false    # 保持 v1：文本改写几何，便于对照已完成的消融
+
+training:
+  max_epochs:    30
+  batch_size:    32         # A800 80GB 可开大 batch
+  num_gpus:      2           # 多卡改为对应数量
+  precision:     "bf16-mixed"
+  lr_equiformer: 1.0e-4
+  lr_matbert:    5.0e-6      # 防止 MatBERT 灾难性遗忘
+  lr_fusion:     1.0e-4
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2
+  grad_clip:     1.0
+  grad_accum:    1
+  early_stop_patience: 10
+  # huber_delta 以 res_std 为单位（无量纲，见 losses.HuberLoss）。
+  # 原先 0.1 eV 相对 2.2 eV 的残差尺度过小，等价于纯 L1、δ 实际失效。
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false       # torch.compile 加速（PyTorch >= 2.0）

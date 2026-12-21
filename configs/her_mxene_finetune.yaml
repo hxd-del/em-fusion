@@ -1,0 +1,82 @@
+# MXene 微调配置：在 finetune_metal_lowidx_v2 完整权重上，用 HER_MXene 自建数据微调。
+#
+# 起点权重：checkpoints/finetune_metal_lowidx_v2/best.ckpt（金属合金子集微调出的多模态权重）
+# 数据：data/her_mxene/HER_MXene.lmdb（PyG 2.x 格式，199 条 H 吸附能）+ data/HER_MXene.parquet
+#   5 折划分由 scripts/prepare_mxene.py 生成到 data/her_mxene/folds/fold{k}/。
+#   单份 LMDB 靠 parquet sid 过滤，fold1 路径仅作占位，由 scripts/run_mxene_cv.py 覆写。
+# 训练范围：冻结几何特征提取器（backbone + 读出 + energy_block），只训 pred_head / fusion /
+#   delta_head / MatBERT 顶 4 层（freeze_geo_features: true）。
+# 目标量：MXene 的 y_relaxed 是 H 吸附能，与 OC20 每原子弛豫能不同，故 use_ebase: false
+#   （弃 OC20 仿射锚点），用 her_mxene_calibration.json 的 y 均值/标准差作 e_shift/res_std 初始化。
+#
+# 单折冒烟：
+#   CUDA_VISIBLE_DEVICES=0,1 python scripts/finetune_mxene.py --config configs/her_mxene_finetune.yaml
+# 完整 5 折：
+#   python scripts/run_mxene_cv.py
+
+seed: 42
+run_name: "her_mxene_finetune"
+output_dir: "./checkpoints/her_mxene_finetune"
+use_wandb: false
+wandb_project: "em-fusion-mxene"
+
+data:
+  train_lmdb:          "data/her_mxene/HER_MXene.lmdb"
+  train_text_parquet:  "data/her_mxene/folds/fold1/train.parquet"
+  max_text_len:        64
+  num_workers:         4
+  mask_adsorbate:      true
+  val_sets:
+    - name: "fold1"
+      lmdb: "data/her_mxene/HER_MXene.lmdb"
+      text_parquet: "data/her_mxene/folds/fold1/val.parquet"
+
+model:
+  use_text_branch:  true
+  text_only:        false
+  load_pretrained:  true          # 按 eq2_31M + MatBERT 预训练构造（归一化常量正确），权重随后被覆盖
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
+  freeze_equiformer: true         # 冻结 backbone（freeze_geo_features 还会冻结读出）
+  num_unfrozen_blocks: 2
+  # 微调起点：加载 finetune_metal_lowidx_v2 完整权重（几何 + fusion + delta_head + MatBERT）。
+  finetune_checkpoint: "checkpoints/finetune_metal_lowidx_v2/best.ckpt"
+  freeze_geo_features: true       # 只冻几何特征提取器，保留 pred_head/仿射/融合/文本可训练
+  freeze_energy_block: true
+  use_invariant_head: true
+  use_residual_fusion: true
+  text_dropout:     0.3
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
+  align_dim:        128
+  # MXene 目标与 OC20 不同，弃 E_base 仿射锚点；e_shift/res_std 由 MXene 标定文件初始化。
+  use_ebase:        false
+  ebase_calib:      "checkpoints/her_mxene_calibration.json"
+
+training:
+  max_epochs:    15
+  batch_size:    16              # 有效 batch = 16 × 2 × 1 = 32；约 160 条 → 每 epoch 约 5 步
+  num_gpus:      2
+  precision:     "bf16-mixed"
+  lr_equiformer: 1.0e-5          # 几何冻结，实际不更新
+  lr_matbert:    5.0e-6          # 顶 4 层微调，小学习率防灾难遗忘
+  lr_fusion:     5.0e-5          # pred_head / fusion / delta_head
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2
+  wd_equiformer: 0.0
+  grad_clip:     1.0
+  grad_accum:    1
+  min_epochs:    3               # Phase 1（前 3 轮冻 MatBERT）给融合层暖机
+  early_stop_patience: 5
+  geo_aux_lambda: 0.0            # 几何冻结时 Ê_geo 无梯度，辅助损失无效
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false

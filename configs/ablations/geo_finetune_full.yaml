@@ -1,0 +1,75 @@
+# Geo 微调 G3：全量解冻 backbone，能量公式与 G2 相同。
+#   Ê = a·E_eq + b
+# 只在 G2 四套平均落在 0.55–0.58，或仍高于 0.58 时跑。
+# OOM 时把 batch_size 降到 4，grad_accum 提到 4，乘积仍为 32。
+#
+# python scripts/train.py --config configs/ablations/geo_finetune_full.yaml
+
+seed: 42
+run_name: "geo_ft_full"
+output_dir: "./checkpoints/geo_ft_full"
+use_wandb: false
+wandb_project: "em-fusion-oc20"
+
+data:
+  train_lmdb:          "data/100k/train/data.lmdb"
+  train_text_parquet:  "data/train_100k_init.parquet"
+  max_text_len:        64
+  num_workers:         4
+  val_sets:
+    - name: "val_id"
+      lmdb: "data/val_id/data.lmdb"
+      text_parquet: "data/val_id_init.parquet"
+    - name: "val_ood_ads"
+      lmdb: "data/val_ood_ads/data.lmdb"
+      text_parquet: "data/val_ood_ads_init.parquet"
+    - name: "val_ood_cat"
+      lmdb: "data/val_ood_cat/data.lmdb"
+      text_parquet: "data/val_ood_cat_init.parquet"
+    - name: "val_ood_both"
+      lmdb: "data/val_ood_both/data.lmdb"
+      text_parquet: "data/val_ood_both_init.parquet"
+
+model:
+  use_text_branch:  false
+  text_only:        false
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
+  freeze_equiformer: false
+  num_unfrozen_blocks: 2
+  freeze_energy_block: false
+  use_invariant_head: false
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
+  align_dim:        128
+  ebase_calib:      "checkpoints/ebase_calibration.json"
+  use_ebase:        true
+
+training:
+  max_epochs:    30
+  batch_size:    8
+  num_gpus:      2
+  precision:     "bf16-mixed"
+  lr_equiformer: 1.0e-5
+  lr_energy_block: 1.0e-4
+  lr_matbert:    5.0e-6
+  lr_fusion:     1.0e-4
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2
+  wd_equiformer: 0.0
+  wd_energy_block: 0.0
+  grad_clip:     1.0
+  grad_accum:    2
+  min_epochs:    10
+  early_stop_patience: 8
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false

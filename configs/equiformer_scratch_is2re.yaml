@@ -1,0 +1,73 @@
+# 随机初始化的完整 EquiformerV2（backbone + energy head）。
+# 不加载 checkpoints/eq2_31M_ec4_allmd.pt，也不加载任何微调权重。
+# 结构与 31M 能量模型一致，但不预测力。
+# 任务：初始结构 → y_relaxed。训练数据 460k，四个验证集。
+#
+# 全量反传很吃显存。有效 batch = 8 × 2 × 4 = 64。
+#
+# CUDA_VISIBLE_DEVICES=5,6 python scripts/train_equiformer_scratch.py --config configs/equiformer_scratch_is2re.yaml
+
+seed: 42
+run_name: equiformer_scratch_is2re_460k
+output_dir: ./checkpoints/equiformer_scratch_is2re_460k
+
+data:
+  train_lmdb: data/460k/data.lmdb
+  num_workers: 4
+  val_sets:
+    - name: val_id
+      lmdb: data/val_id/data.lmdb
+    - name: val_ood_ads
+      lmdb: data/val_ood_ads/data.lmdb
+    - name: val_ood_cat
+      lmdb: data/val_ood_cat/data.lmdb
+    - name: val_ood_both
+      lmdb: data/val_ood_both/data.lmdb
+
+model:
+  use_pbc: true
+  regress_forces: false
+  otf_graph: true
+  max_neighbors: 20
+  max_radius: 12.0
+  max_num_elements: 90
+  num_layers: 8
+  sphere_channels: 128
+  attn_hidden_channels: 64
+  num_heads: 8
+  attn_alpha_channels: 64
+  attn_value_channels: 16
+  ffn_hidden_channels: 128
+  norm_type: layer_norm_sh
+  lmax_list: [4]
+  mmax_list: [2]
+  grid_resolution: 18
+  num_sphere_samples: 128
+  edge_channels: 128
+  use_atom_edge_embedding: true
+  distance_function: gaussian
+  num_distance_basis: 512
+  attn_activation: silu
+  use_s2_act_attn: false
+  ffn_activation: silu
+  use_gate_act: false
+  use_grid_mlp: true
+  use_sep_s2_act: true
+  alpha_drop: 0.1
+  drop_path_rate: 0.1
+  proj_drop: 0.0
+  weight_init: uniform
+  avg_num_nodes: 77.81317
+
+training:
+  max_epochs: 30
+  batch_size: 16
+  num_gpus: 4
+  precision: bf16-mixed
+  lr: 1.0e-4
+  lr_min: 1.0e-6
+  weight_decay: 1.0e-2
+  grad_clip: 1.0
+  grad_accum: 4
+  min_epochs: 15
+  early_stop_patience: 10

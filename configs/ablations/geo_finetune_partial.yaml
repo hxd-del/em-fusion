@@ -1,0 +1,76 @@
+# Geo 微调 G1：解冻 Equiformer 最后 2 个 block，能量公式与 Geo-Only 相同。
+#   Ê = a·E_eq + b + σ·PredHead(F_geo)
+# 对照基线是 configs/ablations/geo_only.yaml（v51，四套平均 0.623）。
+# 本文件不改 energy_block，也不关不变预测头。
+#
+# 有效 batch = batch_size × num_gpus × grad_accum = 32。
+# 改卡数时保持这个乘积。
+#
+# python scripts/train.py --config configs/ablations/geo_finetune_partial.yaml
+
+seed: 42
+run_name: "geo_ft_partial"
+output_dir: "./checkpoints/geo_ft_partial"
+use_wandb: false
+wandb_project: "em-fusion-oc20"
+
+data:
+  train_lmdb:          "data/100k/train/data.lmdb"
+  train_text_parquet:  "data/train_100k_init.parquet"
+  max_text_len:        64
+  num_workers:         4
+  val_sets:
+    - name: "val_id"
+      lmdb: "data/val_id/data.lmdb"
+      text_parquet: "data/val_id_init.parquet"
+    - name: "val_ood_ads"
+      lmdb: "data/val_ood_ads/data.lmdb"
+      text_parquet: "data/val_ood_ads_init.parquet"
+    - name: "val_ood_cat"
+      lmdb: "data/val_ood_cat/data.lmdb"
+      text_parquet: "data/val_ood_cat_init.parquet"
+    - name: "val_ood_both"
+      lmdb: "data/val_ood_both/data.lmdb"
+      text_parquet: "data/val_ood_both_init.parquet"
+
+model:
+  use_text_branch:  false
+  text_only:        false
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
+  freeze_equiformer: "partial"
+  num_unfrozen_blocks: 2
+  freeze_energy_block: true
+  use_invariant_head: true
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
+  align_dim:        128
+  ebase_calib:      "checkpoints/ebase_calibration.json"
+  use_ebase:        true
+
+training:
+  max_epochs:    30
+  batch_size:    16
+  num_gpus:      2
+  precision:     "bf16-mixed"
+  lr_equiformer: 2.0e-5
+  lr_matbert:    5.0e-6
+  lr_fusion:     1.0e-4
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2      # 读出头 / PredHead
+  wd_equiformer: 0.0         # 预训练 backbone 不做衰减
+  grad_clip:     1.0
+  grad_accum:    2
+  min_epochs:    10
+  early_stop_patience: 8
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false

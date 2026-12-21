@@ -1,0 +1,86 @@
+# 微调配置：在 geo_text_residual_460k 完整权重上，用 metal_lowidx_v2 子集微调。
+#
+# 起点权重：checkpoints/geo_text_residual_460k/best.ckpt（460k 数据训练，四套平均 0.5344）。
+# 数据：data/subset/metal_lowidx_v2 —— 金属合金（18 元素白名单）+ 低指数面 + 吸附物≤3元素 + 位点非空，
+#   train 18,698 / val_id 999 / val_ood_ads 1,061 / val_ood_cat 986 / val_ood_both 758。
+#   几何复用 data/460k/data.lmdb 与 data/val_*/data.lmdb，由 parquet sid 自动过滤，无需切子集 LMDB。
+# 训练范围：几何冻结（freeze_geo_trunk），只训 fusion / delta_head / MatBERT 顶 4 层（Phase 2 起）。
+# 验证集是子集（同分布小集）。若要看全分布泛化，把 val_sets 的 text_parquet 换回 data/val_*_init.parquet。
+#
+# CUDA_VISIBLE_DEVICES=1,2 python scripts/finetune.py --config configs/finetune_metal_lowidx_v2.yaml
+
+seed: 42
+run_name: "finetune_metal_lowidx_v2"
+output_dir: "./checkpoints/finetune_metal_lowidx_v2"
+use_wandb: false
+wandb_project: "em-fusion-oc20"
+
+data:
+  train_lmdb:          "data/460k/data.lmdb"
+  train_text_parquet:  "data/subset/metal_lowidx_v2/train.parquet"
+  max_text_len:        64
+  num_workers:         4
+  mask_adsorbate:      true
+  val_sets:
+    - name: "val_id"
+      lmdb: "data/val_id/data.lmdb"
+      text_parquet: "data/subset/metal_lowidx_v2/val_id.parquet"
+    - name: "val_ood_ads"
+      lmdb: "data/val_ood_ads/data.lmdb"
+      text_parquet: "data/subset/metal_lowidx_v2/val_ood_ads.parquet"
+    - name: "val_ood_cat"
+      lmdb: "data/val_ood_cat/data.lmdb"
+      text_parquet: "data/subset/metal_lowidx_v2/val_ood_cat.parquet"
+    - name: "val_ood_both"
+      lmdb: "data/val_ood_both/data.lmdb"
+      text_parquet: "data/subset/metal_lowidx_v2/val_ood_both.parquet"
+
+model:
+  use_text_branch:  true
+  text_only:        false
+  load_pretrained:  true          # 保持 Phase 1→2 冻结调度；权重随后被 finetune_checkpoint 覆盖
+  matbert_name:     "matBert/matbert-base-uncased"
+  eq_checkpoint:    "checkpoints/eq2_31M_ec4_allmd.pt"
+  fused_dim:        256
+  num_attn_heads:   8
+  dropout:          0.1
+  geo_pool_mode:    "multi"
+  geo_max_degree:   2
+  freeze_equiformer: true
+  num_unfrozen_blocks: 2
+  # 微调起点：加载 geo_text_residual_460k 完整权重（几何 backbone + fusion + delta_head + MatBERT）。
+  # 与 backbone_init 互斥：finetune_checkpoint 会整体覆盖，别再同时设 backbone_init。
+  finetune_checkpoint: "checkpoints/geo_text_residual_460k/best.ckpt"
+  freeze_geo_trunk: true          # 几何只做前向，反传只到 fusion / delta_head / MatBERT
+  freeze_energy_block: true
+  use_invariant_head: true
+  use_residual_fusion: true
+  text_dropout:     0.3
+  fusion_type:      "xattn"
+  use_token_fusion: true
+  use_gate:         true
+  use_film:         true
+  align_dim:        128
+  ebase_calib:      "checkpoints/ebase_calibration.json"
+  use_ebase:        true
+
+training:
+  max_epochs:    15
+  batch_size:    16              # 有效 batch = 16 × 2 × 1 = 32；18,698 条 → 每 epoch 约 584 步
+  num_gpus:      2
+  precision:     "bf16-mixed"
+  lr_equiformer: 1.0e-5          # 几何冻结，实际不更新
+  lr_matbert:    5.0e-6          # 顶 4 层微调，保持小学习率防灾难遗忘
+  lr_fusion:     5.0e-5          # 融合/残差头，比从头(1e-4)略温和
+  lr_min:        1.0e-6
+  weight_decay:  1.0e-2
+  wd_equiformer: 0.0
+  grad_clip:     1.0
+  grad_accum:    1
+  min_epochs:    3               # Phase 1（前 3 轮冻 MatBERT）给融合层暖机
+  early_stop_patience: 5
+  geo_aux_lambda: 0.0            # 几何冻结时 Ê_geo 无梯度，辅助损失无效
+  huber_delta:   1.0
+  align_beta:    0.0
+  temperature:   0.07
+  compile_model: false

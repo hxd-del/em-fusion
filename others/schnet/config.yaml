@@ -1,0 +1,41 @@
+# 随机初始化 SchNet。不加载任何权重。
+# 宽度、层数、截断半径用 SchNetWrap 的默认值。
+# 有效 batch = 16 × 4 × 4 = 256。
+#
+# CUDA_VISIBLE_DEVICES=4,7 python others/schnet/train.py
+
+seed: 42
+run_name: schnet_is2re_460k
+output_dir: ./checkpoints/others/schnet
+
+data:
+  train_lmdb: data/460k/data.lmdb
+  num_workers: 4
+  val_sets:
+    - name: val_id
+      lmdb: data/val_id/data.lmdb
+    - name: val_ood_ads
+      lmdb: data/val_ood_ads/data.lmdb
+    - name: val_ood_cat
+      lmdb: data/val_ood_cat/data.lmdb
+    - name: val_ood_both
+      lmdb: data/val_ood_both/data.lmdb
+
+model:
+  name: schnet
+  use_pbc: true
+  regress_forces: false
+  otf_graph: true
+
+training:
+  max_epochs: 30
+  batch_size: 16
+  num_gpus: 2
+  precision: bf16-mixed
+  lr: 1.0e-4
+  lr_min: 1.0e-6
+  weight_decay: 1.0e-2
+  grad_clip: 1.0
+  grad_accum: 4
+  min_epochs: 15
+  early_stop_patience: 10

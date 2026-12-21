@@ -1,0 +1,80 @@
+# 随机初始化 GemNet-OC。不加载任何权重，也不读 scale_file。
+# 构造函数没有宽度默认值，下面的整数是 OC20 GemNet-OC base，
+# 并打开四体、原子-边交互。力预测关掉。
+# 有效 batch = 4 × 4 × 16 = 256。
+#
+# CUDA_VISIBLE_DEVICES=4,5,7 python others/gemnet_oc/train.py
+
+seed: 42
+run_name: gemnet_oc_is2re_460k
+output_dir: ./checkpoints/others/gemnet_oc
+
+data:
+  train_lmdb: data/460k/data.lmdb
+  num_workers: 4
+  val_sets:
+    - name: val_id
+      lmdb: data/val_id/data.lmdb
+    - name: val_ood_ads
+      lmdb: data/val_ood_ads/data.lmdb
+    - name: val_ood_cat
+      lmdb: data/val_ood_cat/data.lmdb
+    - name: val_ood_both
+      lmdb: data/val_ood_both/data.lmdb
+
+model:
+  name: gemnet_oc
+  num_spherical: 7
+  num_radial: 128
+  num_blocks: 4
+  emb_size_atom: 256
+  emb_size_edge: 512
+  emb_size_trip_in: 64
+  emb_size_trip_out: 64
+  emb_size_quad_in: 32
+  emb_size_quad_out: 32
+  emb_size_aint_in: 64
+  emb_size_aint_out: 64
+  emb_size_rbf: 16
+  emb_size_cbf: 16
+  emb_size_sbf: 32
+  num_before_skip: 2
+  num_after_skip: 2
+  num_concat: 1
+  num_atom: 3
+  num_output_afteratom: 3
+  num_atom_emb_layers: 2
+  num_global_out_layers: 2
+  regress_forces: false
+  direct_forces: false
+  use_pbc: true
+  cutoff: 12.0
+  cutoff_qint: 12.0
+  cutoff_aeaint: 12.0
+  cutoff_aint: 12.0
+  max_neighbors: 30
+  max_neighbors_qint: 8
+  max_neighbors_aeaint: 20
+  max_neighbors_aint: 1000
+  extensive: true
+  forces_coupled: false
+  output_init: HeOrthogonal
+  activation: silu
+  quad_interaction: true
+  atom_edge_interaction: true
+  edge_atom_interaction: true
+  atom_interaction: true
+  otf_graph: true
+
+training:
+  max_epochs: 30
+  batch_size: 16
+  num_gpus: 3
+  precision: bf16-mixed
+  lr: 1.0e-4
+  lr_min: 1.0e-6
+  weight_decay: 1.0e-2
+  grad_clip: 1.0
+  grad_accum: 16
+  min_epochs: 15
+  early_stop_patience: 10

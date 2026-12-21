@@ -1,0 +1,40 @@
+# CatBERTa：预训练 roberta-base 微调，只读文本预测 y_relaxed。
+# 不加载论文放出的已微调权重。头、损失和学习率分组与官方 config/ft_config.yaml 一致。
+# 文本很短，按 batch 补齐到本 batch 最长，截断上限 512，不把每条都补到 512。
+# 有效 batch = 8 × 2 × 1 = 16，与论文单卡 batch 16 相同。
+#
+# CUDA_VISIBLE_DEVICES=0,1 python others/CatBERTa/train.py
+
+seed: 42
+run_name: catberta_is2re_460k
+output_dir: ./checkpoints/others/CatBERTa
+
+data:
+  train_parquet: data/train_460k.parquet
+  num_workers: 4
+  val_sets:
+    - name: val_id
+      parquet: data/val_id_init.parquet
+    - name: val_ood_ads
+      parquet: data/val_ood_ads_init.parquet
+    - name: val_ood_cat
+      parquet: data/val_ood_cat_init.parquet
+    - name: val_ood_both
+      parquet: data/val_ood_both_init.parquet
+
+model:
+  backbone: roberta-base
+  tokenizer: roberta-base
+  max_length: 512
+
+training:
+  max_epochs: 60
+  batch_size: 8
+  num_gpus: 2
+  precision: bf16-mixed
+  lr: 1.0e-6
+  weight_decay: 0.01
+  grad_accum: 1
+  early_stop_patience: 20
+  scheduler: linear
+  warmup_steps: 0
