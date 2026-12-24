@@ -10,19 +10,19 @@
 
 不需要训练环境或 OC20 数据，按以下步骤即可对 HER_MXene（199 条 H 吸附能）做推理。权重与数据在首次推理时自动从 HuggingFace Hub（`haoxiaodong/em-fusion-mxene`，约 2.9 GB）下载并缓存到本地（已下载则直接跳过）。
 
-### 1. 创建 conda 环境（按操作系统二选一）
+### 1. 创建 conda 环境（环境文件在根目录）
 
 **Linux（x86_64，CUDA 12.4）**
 
 ```bash
-conda env create -f em_fusion_package/environment.yml
+conda env create -f environment.yml
 conda activate em-fusion
 ```
 
 **Windows**
 
 ```bash
-conda env create -f em_fusion_package/environment-windows.yml
+conda env create -f environment-windows.yml
 conda activate em-fusion
 ```
 
@@ -273,37 +273,9 @@ OC20-Dense40k 共 40,381 条构型，覆盖 10 类基底、725 种化学式、90
 ├── fairchem_core-1.10.0/           # vendored fairchem-core 1.10.0 源码（MIT）
 ├── data/                           # 小规模数据与划分，见「数据与权重」
 ├── checkpoints/                    # 仅标定 JSON，权重需自行获取
-├── results/                        # 对齐指标、Dense 预测与汇总指标
-└── docs/
-    ├── training_results.md         # 训练与结果汇总（含消融与逐套指标）
-    ├── paper_draft_cn.md           # 中文论文草稿
-    ├── implementation_spec.md      # 逐符号实现说明
-    ├── fusion_architecture.md      # 融合公式与架构说明
-    ├── architecture_design.md / architecture_changelog.md
-    ├── method_outline.md
-    └── em_fusion_architecture.svg  # 架构图
+└──  results/                        # 对齐指标、Dense 预测与汇总指标
+
 ```
-
-## 数据与权重
-
-大数据集、训练 checkpoint 与预训练权重均不随仓库分发，需按下列方式自行准备并放到配置中的相对路径。
-
-### 需要自行获取
-
-| 内容                    | 存放路径                                                     | 说明                                                  |
-| ----------------------- | ------------------------------------------------------------ | ----------------------------------------------------- |
-| OC20 IS2RE LMDB         | `data/100k/train/data.lmdb`、`data/460k/data.lmdb`、`data/val_{id,ood_ads,ood_cat,ood_both}/data.lmdb` | OC20 官方数据                                         |
-| 无泄漏文本 parquet      | `data/train_100k_init.parquet`、`data/val_*_init.parquet` 等 | 由 `scripts/rebuild_text.py` 用初始结构重建位点段     |
-| OC20-Dense40k           | `data/oc20dense/oc20dense40k.lmdb`、`data/oc20dense40k.parquet` | 用于留出验证与筛选判据                                |
-| EquiformerV2 预训练权重 | `checkpoints/eq2_31M_ec4_allmd.pt`                           | 来自 fairchem 发布，约 120 MB                         |
-| MatBERT 权重            | `matBert/matbert-base-uncased/`                              | 需含 `config.json`、`vocab.txt`、`pytorch_model.bin`  |
-| 训练产物                | `checkpoints/<run_name>/best.ckpt`                           | 由训练脚本生成（含几何头、子集微调与 MXene 五折权重） |
-
-### 随仓库提供
-
-- `data/her_mxene/`（HER_MXene LMDB 与五折划分）、`data/HER_MXene.parquet`、`data/subset/metal_lowidx_v2/`（子集 parquet 划分与筛选报告）。
-- `checkpoints/ebase_calibration.json`、`checkpoints/her_mxene_calibration.json`：仿射标定常数。
-- `results/`：几何-文本对齐检索指标与相似度图、Dense 子集预测样例（`oc20dense40k_predictions.csv` 等）。
 
 
 
