@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "em-fusion"
+version = "0.1.1"
+description = "EM-Fusion: SE(3)-equivariant GNN + MatBERT multimodal model for adsorption-energy prediction (MXene HER inference)"
+readme = "README.md"
+requires-python = ">=3.9,<3.13"
+license = { text = "MIT" }
+keywords = ["catalysis", "adsorption energy", "graph neural network", "equiformer", "materials"]
+# 依赖与包本体完全分离：环境全部由 environment.yml 安装，pip 只装本包代码。
+dependencies = []
+
+[project.scripts]
+emfusion-mxene = "em_fusion.inference.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
